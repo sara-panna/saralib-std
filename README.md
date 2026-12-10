@@ -6,7 +6,7 @@ sara に関することを、sara(.sara)で書くライブラリです。Racket 
 saralib-std/
   std/          使う人の標準(Racket の racket/base にあたる)
     lang/       std.lang: 言語を扱う型
-  core/         Core という言語の定義と検証(Racket の syntax/ や compiler/ にあたる)
+  core/         Core という言語の定義と検証(Racket の syntax/ や compiler/ にあたる)。check.sara は型の検査の正本
   eval/         Core を実行するもの(core eval)の正本
 ```
 
