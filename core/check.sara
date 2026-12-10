@@ -10,8 +10,14 @@
    - fn [ x |-> … ] の x の型は、外から決める。
    - わからないものは通さない(Core は検査を必要とする)。
 
+   形: 集めて、解く(2026-12-10)。
+   - 集める(gather): 式を見て、型と、確かめること(Item)の列 <…> を返す。失敗しない。
+     見つかったこと(名前の型がわからない、など)も、その場所に Fail として並べる。
+     型変数は、木の中で生まれた場所で名付けるので、数を数える必要がない。
+   - 解く(solve?): 確かめることを、並んだ順に 1 つずつ見る。当てはめの表 St を次へ渡していくのは、ここだけ。
+     最初に見つかったことを Down で返す。
+
    sara らしく書いた所:
-   - 型変数の中身(当てはめ)は、書き換えずに、表 St を次へ渡していく。検査の結果は u'(型 | 表) +| d'Problem。
    - 失敗の理由は文字列ではなく、型 Problem。
    - 見つからないことは失敗ではないので、Problem ではなく d'Missing にする。
 
@@ -47,14 +53,14 @@ type Group := Plain Def* +| Rec Def*;
 
 (* ---- 型 ---- *)
 
-(* TVar は当てはめを待つ型変数(番号)。TGen はシグネチャの中の型変数(A, B, …)。
+(* TVar は当てはめを待つ型変数。名前は、木の中で生まれた場所(下の「場所」)。TGen はシグネチャの中の型変数(A, B, …)。
    TLane は、下のレーンに 2 つ以上の型が並んだもの(d'P +| d'E)。() は 0 個の組 TTup <> *)
-type Ty := TVar Int +| TGen Str +| TCon (Str | Ty*) +| TList Ty +| TFun (Ty | Ty)
+type Ty := TVar Int* +| TGen Str +| TCon (Str | Ty*) +| TList Ty +| TFun (Ty | Ty)
          +| TTup Ty* +| TSum (Ty | Ty) +| TLane Ty*;
 
-(* 当てはめの表: 次に使う型変数の番号と、決まった型変数 *)
-type Bind := Bind (Int | Ty);
-type St := St (Int | Bind*);
+(* 当てはめの表: 決まった型変数と、その型 *)
+type Bind := Bind (Int* | Ty);
+type St := St Bind*;
 
 (* 見つからない。失敗ではない *)
 type Missing := Missing;
@@ -120,7 +126,7 @@ problem := _ -> inD;
 
 (* ---- 当てはめ ---- *)
 
-boundTo : Int => Bind* => u'Ty +| d'Missing;
+boundTo : Int* => Bind* => u'Ty +| d'Missing;
 rec boundTo n := _ -> (:)? -> {
   Up(b | rest) |-> b -> { Bind(m | t) |-> { (m = n)? -> t -> inU ; else -> rest -> boundTo n } } ;
   Down |-> () -> Missing.Missing -> inD
@@ -129,24 +135,21 @@ rec boundTo n := _ -> (:)? -> {
 (* 決まった型変数をたどって、いちばん先の型にする *)
 prune : St => Ty => Ty;
 rec prune st := _ -> t |-> t -> {
-  TVar(n) |-> st -> { St(k | bs) |-> bs -> boundTo n -> { Up(u) |-> u -> prune st ; Down |-> t } } ;
+  TVar(n) |-> st -> { St(bs) |-> bs -> boundTo n -> { Up(u) |-> u -> prune st ; Down |-> t } } ;
   else |-> t
 };
-
-fresh : St => (Ty | St);
-fresh := _ -> { St(k | bs) |-> (k -> Ty.TVar | (k + 1 | bs) -> St.St) };
 
 consTo : A* => A => A*;
 consTo xs := _ -> (_ | xs) -> (:);
 
-bindVar : Int => Ty => St => St;
-bindVar n t := _ -> { St(k | bs) |-> (k | (n | t) -> Bind.Bind -> consTo bs) -> St.St };
+bindVar : Int* => Ty => St => St;
+bindVar n t := _ -> { St(bs) |-> (n | t) -> Bind.Bind -> consTo bs -> St.St };
 
 isVar : St => Ty => Truth;
 isVar st := _ -> prune st -> { TVar(n) |-> () -> Truth.Yes ; else |-> () -> Truth.No };
 
 (* 型変数 n が、型 t の中に出てくるか *)
-occurs : St => Int => Ty => Truth;
+occurs : St => Int* => Ty => Truth;
 rec occurs st n := _ -> prune st -> {
   TVar(m) |-> { (m = n)? -> () -> Truth.Yes ; else -> () -> Truth.No } ;
   TGen |-> () -> Truth.No ;
@@ -170,7 +173,7 @@ rec laneNamed st n := _ -> (:)? -> {
 
 rec unify? : Ty => Ty => St => u'St +| d'Clash
 and unifyPruned? : Ty => Ty => St => u'St +| d'Clash
-and unifyVar? : Int => Ty => St => u'St +| d'Clash
+and unifyVar? : Int* => Ty => St => u'St +| d'Clash
 and unifyCon? : (Str | Ty*) => (Str | Ty*) => St => u'St +| d'Clash
 and unifyAll? : Ty* => Ty* => St => u'St +| d'Clash
 and unifyLaneCon? : Ty* => Ty => St => u'St +| d'Clash;
@@ -369,9 +372,6 @@ rec allOf f := _ -> (:)? -> {
   Down |-> () -> Truth.Yes
 };
 
-withTy : Ty => St => (Ty | St);
-withTy t := _ -> st |-> (t | st);
-
 (* 上をそろえ、下を集める。downs は新しいものが先 *)
 rec gatherSums? : Ty => Ty* => Ty* => St => u'(Ty* | St) +| d'Problem
 and gatherAfter? : Ty => Ty* => Ty => Ty* => St => u'(Ty* | St) +| d'Problem;
@@ -391,62 +391,64 @@ unifyEach? : Ty => Ty* => St => u'St +| d'Problem;
 rec unifyEach? r ts := _ -> st |-> ts -> (:)? -> { Up(t | rest) |-> st -> unifyOr? r t ->? unifyEach? r rest ; Down |-> st -> inU };
 
 (* 決まっていなかった枝の型も、まとめた型にする *)
-settleVars? : Ty* => (Ty | St) => u'(Ty | St) +| d'Problem;
-rec settleVars? ts := _ -> (r | st) |-> ts -> (:)? -> {
+settleVars? : Ty* => Ty => St => u'St +| d'Problem;
+rec settleVars? ts r := _ -> st |-> ts -> (:)? -> {
   Up(t | rest) |-> t -> isVar st -> {
-    Yes |-> st -> unifyOr? t r ->? withTy r ->? settleVars? rest ;
-    No |-> (r | st) -> settleVars? rest
+    Yes |-> st -> unifyOr? t r ->? settleVars? rest r ;
+    No |-> st -> settleVars? rest r
   } ;
-  Down |-> (r | st) -> inU
+  Down |-> st -> inU
 };
 
-joinSums? : Ty => Ty* => (Ty* | St) => u'(Ty | St) +| d'Problem;
-joinSums? up ts := _ -> (downs | st) |-> downs -> (:)? -> {
-  Up(d | more) |-> ((up | downs -> mkLane st) -> Ty.TSum | st) -> settleVars? ts ;
-  Down |-> st -> fresh -> (d | s1) |-> ((up | d) -> Ty.TSum | s1) -> settleVars? ts
+joinSums? : Ty* => Ty => Ty => Ty => (Ty* | St) => u'St +| d'Problem;
+joinSums? ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
+  Up(d | more) |-> (up | downs -> mkLane st) -> Ty.TSum -> sum |-> st -> unifyOr? r sum ->? settleVars? ts sum ;
+  Down |-> (up | down) -> Ty.TSum -> sum |-> st -> unifyOr? r sum ->? settleVars? ts sum
 };
 
-join? : Ty* => St => u'(Ty | St) +| d'Problem;
-join? ts := _ -> st |-> ts -> keepIf (notVar st) -> known |-> known -> (:)? -> {
+(* 枝の型 ts を 1 つにまとめて、r にする。up と down は、2 レールのときに使う型変数 *)
+join? : Ty* => Ty => Ty => Ty => St => u'St +| d'Problem;
+join? ts r up down := _ -> st |-> ts -> keepIf (notVar st) -> known |-> known -> (:)? -> {
   Up(k | ks) |-> known -> allOf (isSum st) -> {
-    Yes |-> st -> fresh -> (up | s1) |-> s1 -> gatherSums? up <> known ->? joinSums? up ts ;
-    No |-> st -> unifyEach? k ts ->? withTy k
+    Yes |-> st -> gatherSums? up <> known ->? joinSums? ts r up down ;
+    No |-> st -> unifyEach? k ts ->? unifyOr? r k
   } ;
-  Down |-> ts -> (:)? -> { Up(t | r) |-> (t | st) -> inU ; Down |-> st -> fresh -> inU }
+  Down |-> ts -> (:)? -> { Up(t | more) |-> st -> unifyOr? r t ; Down |-> st -> inU }
 };
 
-(* ---- 型変数の付け替え ---- *)
+(* ---- 場所と、型変数の付け替え ----
+   場所は、根から子へたどる番号の列を、逆向きに持つ(子の番号を先頭に足す)。子の番号は 1 から。
+   その場所で生まれる型変数は (k | 場所) で、k は 0 以下。シグネチャの付け替えは (i | (m | 場所)) で、i は 1 から、m は 0 以下 *)
 
-(* 2 つの要素の列を、組にする(instAll <a, b> の結果用) *)
-pairOf : Ty* => (Ty | Ty);
-pairOf := _ -> (:)? -> {
-  Up(a | r) |-> r -> (:)? -> { Up(b | more) |-> (a | b) ; Down |-> (a | a) } ;
-  Down |-> (unitTy | unitTy)
-};
+childAt : Int => Int* => Int*;
+childAt i := _ -> (i | _) -> (:);
 
-(* シグネチャの型変数を、使うたびに新しい型変数に付け替える。table は名前と付けた型変数 *)
-rec inst : Ty => ((Str | Ty)* | St) => (Ty | (Str | Ty)* | St)
-and instAll : Ty* => ((Str | Ty)* | St) => (Ty* | (Str | Ty)* | St);
-inst t := _ -> (table | st) |-> t -> {
+varAt : Int => Int* => Ty;
+varAt k := _ -> (k | _) -> (:) -> Ty.TVar;
+
+rec inst : Int* => Ty => (Str | Ty)* => (Ty | (Str | Ty)*)
+and instAll : Int* => Ty* => (Str | Ty)* => (Ty* | (Str | Ty)*);
+inst at t := _ -> table |-> t -> {
   TGen(n) |-> table -> lookup n -> {
-    Up(v) |-> (v | table | st) ;
-    Down |-> st -> fresh -> (v | s1) |-> (v | ((n | v) -> consTo table) | s1)
+    Up(v) |-> (v | table) ;
+    Down |-> ((table -> count) + 1 | at) -> (:) -> Ty.TVar -> v |-> (v | (n | v) -> consTo table)
   } ;
-  TVar(n) |-> (t | table | st) ;
-  TCon(n | xs) |-> (table | st) -> instAll xs -> (ys | tb | s1) |-> ((n | ys) -> Ty.TCon | tb | s1) ;
-  TList(a) |-> (table | st) -> inst a -> (b | tb | s1) |-> (b -> Ty.TList | tb | s1) ;
-  TFun(a | b) |-> (table | st) -> instAll <a, b> -> (ys | tb | s1) |-> ys -> pairOf -> (c | d) |-> ((c | d) -> Ty.TFun | tb | s1) ;
-  TSum(a | b) |-> (table | st) -> instAll <a, b> -> (ys | tb | s1) |-> ys -> pairOf -> (c | d) |-> ((c | d) -> Ty.TSum | tb | s1) ;
-  TTup(xs) |-> (table | st) -> instAll xs -> (ys | tb | s1) |-> (ys -> Ty.TTup | tb | s1) ;
-  TLane(xs) |-> (table | st) -> instAll xs -> (ys | tb | s1) |-> (ys -> Ty.TLane | tb | s1)
+  TVar(n) |-> (t | table) ;
+  TCon(n | xs) |-> table -> instAll at xs -> (ys | tb) |-> ((n | ys) -> Ty.TCon | tb) ;
+  TList(a) |-> table -> inst at a -> (b | tb) |-> (b -> Ty.TList | tb) ;
+  TFun(a | b) |-> table -> inst at a -> (c | tb) |-> tb -> inst at b -> (d | tb2) |-> ((c | d) -> Ty.TFun | tb2) ;
+  TSum(a | b) |-> table -> inst at a -> (c | tb) |-> tb -> inst at b -> (d | tb2) |-> ((c | d) -> Ty.TSum | tb2) ;
+  TTup(xs) |-> table -> instAll at xs -> (ys | tb) |-> (ys -> Ty.TTup | tb) ;
+  TLane(xs) |-> table -> instAll at xs -> (ys | tb) |-> (ys -> Ty.TLane | tb)
 };
-instAll ts := _ -> (table | st) |-> ts -> (:)? -> {
-  Up(h | rest) |-> (table | st) -> inst h -> (y | tb | s1) |-> (tb | s1) -> instAll rest -> (ys | tb2 | s2) |-> ((y | ys) -> (:) | tb2 | s2) ;
-  Down |-> (<> | table | st)
+instAll at ts := _ -> table |-> ts -> (:)? -> {
+  Up(h | rest) |-> table -> inst at h -> (y | tb) |-> tb -> instAll at rest -> (ys | tb2) |-> ((y | ys) -> (:) | tb2) ;
+  Down |-> (<> | table)
 };
 
-instantiate : St => Ty => (Ty | St);
-instantiate st := _ -> t |-> (<> | st) -> inst t -> (u | tb | s1) |-> (u | s1);
+(* シグネチャの型変数を、場所 p の m 番目の付け替えとして、新しい型変数にする *)
+instantiate : Int => Int* => Ty => Ty;
+instantiate m p := _ -> t |-> <> -> inst ((m | p) -> (:)) t -> (u | tb) |-> u;
 
 mapTy : (Ty => Ty) => Ty* => Ty*;
 rec mapTy f := _ -> (:)? -> { Up(h | t) |-> (h -> f | t -> mapTy f) -> (:) ; Down |-> <> };
@@ -473,11 +475,11 @@ rec findCtor s t := _ -> (:)? -> {
   Down |-> () -> Missing.Missing -> inD
 };
 
-(* 構成子の型(中身 => 和)。使うたびに型変数を付け替える *)
-ctorType : Ctor* => Int => Int => St => u'(Ty | St) +| d'Missing;
-ctorType cs s t := _ -> st |-> cs -> findCtor s t -> {
+(* 構成子の型(中身 => 和)。場所 p の m 番目の付け替えとして、型変数を付け替える *)
+ctorType : Ctor* => Int => Int => Int => Int* => u'Ty +| d'Missing;
+ctorType cs s t m := _ -> p |-> cs -> findCtor s t -> {
   Up(c) |-> c -> { Ctor(s2 | t2 | sn | cn | sch) |-> sch -> {
-    Has(ty) |-> ty -> instantiate st -> inU ;
+    Has(ty) |-> ty -> instantiate m p -> inU ;
     Lacks |-> () -> Missing.Missing -> inD
   } } ;
   Down |-> () -> Missing.Missing -> inD
@@ -536,28 +538,18 @@ rec hasFun st := _ -> prune st -> {
   else |-> () -> Truth.No
 };
 
-(* ---- 型を組み立てる、確かめる ---- *)
+sumIs : Int => Arm => Truth;
+sumIs s := _ -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> () -> Truth.Yes ; else -> () -> Truth.No } };
 
-(* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表 *)
-type Scope := Scope ((Str | Ty)* | (Str | Ty)* | Ctor*);
-
-withLocal : Str => Ty => Scope => Scope;
-withLocal x t := _ -> { Scope(ls | ks | cs) |-> ((x | t) -> consTo ls | ks | cs) -> Scope.Scope };
-
-zipNames : Str* => Ty* => (Str | Ty)*;
-rec zipNames xs := _ -> ts |-> xs -> (:)? -> {
-  Up(x | xr) |-> ts -> (:)? -> { Up(t | tr) |-> ((x | t) | tr -> zipNames xr) -> (:) ; Down |-> <> } ;
-  Down |-> <>
+(* 和の番号が 1 つだけか *)
+oneSum : Arm* => Truth;
+oneSum := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> allOf (sumIs s) } ;
+  Down |-> () -> Truth.No
 };
 
-withLocals : Str* => Ty* => Scope => Scope;
-withLocals xs ts := _ -> { Scope(ls | ks | cs) |-> (ts -> zipNames xs -> appendTo ls | ks | cs) -> Scope.Scope };
-
-ctorsOf : Scope => Ctor*;
-ctorsOf := _ -> { Scope(ls | ks | cs) |-> cs };
-
-unknown : Str => u'(Ty | St) +| d'Problem;
-unknown := _ -> Problem.Unknown -> inD;
+resultOf : Ty => Ty;
+resultOf := _ -> t |-> t -> { TFun(p | r) |-> r ; else |-> t };
 
 one : A* => u'A +| d'Missing;
 one := _ -> (:)? -> {
@@ -574,40 +566,211 @@ two := _ -> (:)? -> {
   Down |-> () -> Missing.Missing -> inD
 };
 
-freshAfter : (Ty | St) => (Ty | St);
-freshAfter := _ -> (t | st) |-> st -> fresh;
-
 isArith : Prim => Truth;
 isArith := _ -> { Cons |-> () -> Truth.No ; else |-> () -> Truth.Yes };
 
-(* Switch の枝の、受ける名前と型 *)
-type ArmIn := Typed (Str | Ty | Core) +| Untyped (Str | Core);
+(* ---- 集める ---- *)
 
-sumIs : Int => Arm => Truth;
-sumIs s := _ -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> () -> Truth.Yes ; else -> () -> Truth.No } };
+(* 確かめること。解くときに、並んだ順に見る *)
+type Item := Same (Ty | Ty)                      (* 同じ型 *)
+           +| Fits (Ty | Ty)                     (* 受ける側の型に、式の型が入る *)
+           +| Fail Problem                       (* 集めるときに見つかったこと *)
+           +| Pick (Int | Ty | Ty)               (* 束の i 番目: 番号、束の型、結果の型 *)
+           +| Unpack (Int | Ty | Ty*)            (* 束を開く: 名前の数、束の型、成分の型 *)
+           +| Call (Ty | Ty | Ty)                (* 呼ぶ: 関数の型、引数の型、結果の型 *)
+           +| Compare (Test | Ty | Ty)           (* 比べる: テスト、左の型、右の型 *)
+           +| Shape (Ty | Ty* | Ty* | Arm* | Truth)
+                                                 (* 分ける: 分ける値の型、枝の和の型、枝の構成子の和の並び、枝、else がないか *)
+           +| Join (Ty* | Ty | Ty | Ty);         (* まとめる: 枝の型、結果、上、下 *)
 
-(* 和の番号が 1 つだけか *)
-oneSum : Arm* => Truth;
-oneSum := _ -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> allOf (sumIs s) } ;
-  Down |-> () -> Truth.No
+(* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表、
+   それまでの定義で決まった当てはめ(集めるときに、型の形を見るために使う。書き換えない) *)
+type Scope := Scope ((Str | Ty)* | (Str | Ty)* | Ctor* | St);
+
+withLocal : Str => Ty => Scope => Scope;
+withLocal x t := _ -> { Scope(ls | ks | cs | st) |-> ((x | t) -> consTo ls | ks | cs | st) -> Scope.Scope };
+
+zipNames : Str* => Ty* => (Str | Ty)*;
+rec zipNames xs := _ -> ts |-> xs -> (:)? -> {
+  Up(x | xr) |-> ts -> (:)? -> { Up(t | tr) |-> ((x | t) | tr -> zipNames xr) -> (:) ; Down |-> <> } ;
+  Down |-> <>
 };
 
-consFirst : A => (A* | St) => (A* | St);
-consFirst x := _ -> (xs | st) |-> ((x | xs) -> (:) | st);
+withLocals : Str* => Ty* => Scope => Scope;
+withLocals xs ts := _ -> { Scope(ls | ks | cs | st) |-> (ts -> zipNames xs -> appendTo ls | ks | cs | st) -> Scope.Scope };
 
-freshAfterAll : (Ty* | St) => (Ty | St);
-freshAfterAll := _ -> (ts | st) |-> st -> fresh;
+ctorsOf : Scope => Ctor*;
+ctorsOf := _ -> { Scope(ls | ks | cs | st) |-> cs };
 
-unitFun : (Ty | St) => (Ty | St);
-unitFun := _ -> (r | st) |-> ((unitTy | r) -> Ty.TFun | st);
+shapeOf : Scope => Ty => Ty;
+shapeOf sc := _ -> t |-> sc -> { Scope(ls | ks | cs | st) |-> t -> prune st };
 
-withArm : ArmIn => St => (ArmIn | St);
-withArm a := _ -> st |-> (a | st);
+one1 : A => A*;
+one1 := _ -> x |-> <x>;
+
+(* 後に並べる: later -> after earlier は、earlier の後に later *)
+after : A* => A* => A*;
+after earlier := _ -> later |-> earlier -> appendTo later;
+
+fail : Str => Item*;
+fail := _ -> Problem.Unknown -> Item.Fail -> one1;
+
+
+(* 名前ごとの型変数(場所 p の 0、-1、-2、…) *)
+varsFor : Int => Int* => Str* => Ty*;
+rec varsFor k p := _ -> (:)? -> { Up(x | rest) |-> (p -> varAt k | rest -> varsFor (k - 1) p) -> (:) ; Down |-> <> };
+
+rec gather : Scope => Int* => Core => (Ty | Item*)
+and check : Scope => Ty => Int* => Core => Item*
+and gatherAll : Scope => Int => Int* => Core* => (Ty* | Item*)
+and listEach : Scope => Ty => Int => Int* => Core* => Item*
+and switchArms : Scope => Ty => Int => Int* => Arm* => (Ty* | Ty* | Ty* | Item*)
+and guardArms : Scope => Int => Int* => GArm* => (Ty* | Item*)
+and bindOf : Scope => Test => Int* => Core* => (Ty | Item*);
+
+gather sc p := _ -> {
+  CVar(x) |-> sc -> { Scope(ls | ks | cs | st) |-> ls -> lookup x -> {
+    Up(t) |-> (t | <>) ;
+    Down |-> ks -> lookup x -> {
+      Up(t) |-> (t -> instantiate 0 p | <>) ;
+      Down |-> (p -> varAt 0 | "var" -> fail)
+    }
+  } } ;
+  CInt(n) |-> (intTy | <>) ;
+  CStr(s) |-> (strTy | <>) ;
+  CLet(x | v | k) |-> v -> gather sc (p -> childAt 1) -> (tv | iv) |->
+    k -> gather (sc -> withLocal x tv) (p -> childAt 2) -> (tk | ik) |-> (tk | ik -> after iv) ;
+  CApp(f | a) |-> f -> {
+    (* その場で呼ぶ fn: 引数の型が、fn の引数の型になる(let と同じ) *)
+    CLam(x | b) |-> a -> gather sc (p -> childAt 1) -> (ta | ia) |->
+      b -> gather (sc -> withLocal x ta) (p -> childAt 2) -> (tb | ib) |-> (tb | ib -> after ia) ;
+    else |-> f -> gather sc (p -> childAt 1) -> (tf | ifn) |-> tf -> shapeOf sc -> {
+      TFun(pa | r) |-> (r | a -> check sc pa (p -> childAt 2) -> after ifn) ;
+      else |-> a -> gather sc (p -> childAt 2) -> (ta | ia) |-> p -> varAt 0 -> r |->
+        (r | <(tf | ta | r) -> Item.Call> -> after ia -> after ifn)
+    }
+  } ;
+  CTuple(xs) |-> xs -> gatherAll sc 1 p -> (ts | is) |-> (ts -> Ty.TTup | is) ;
+  CList(xs) |-> p -> varAt 0 -> el |-> (el -> Ty.TList | xs -> listEach sc el 1 p) ;
+  CInject(s | t | q) |-> p -> ctorType (sc -> ctorsOf) s t 0 -> {
+    Up(ct) |-> ct -> shapeOf sc -> {
+      TFun(pt | res) |-> (res | q -> check sc pt (p -> childAt 1)) ;
+      else |-> q -> gather sc (p -> childAt 1) -> (tq | iq) |-> (p -> varAt 0 | iq)
+    } ;
+    Down |-> q -> gather sc (p -> childAt 1) -> (tq | iq) |-> (p -> varAt 0 | iq)
+  } ;
+  CProj(i | t) |-> t -> gather sc (p -> childAt 1) -> (tt | it) |-> p -> varAt 0 -> r |->
+    (r | <(i | tt | r) -> Item.Pick> -> after it) ;
+  COpen(xs | t | k) |-> t -> gather sc (p -> childAt 1) -> (tt | it) |-> xs -> varsFor 0 p -> vs |->
+    k -> gather (sc -> withLocals xs vs) (p -> childAt 2) -> (tk | ik) |->
+    (tk | ik -> after (<(xs -> count | tt | vs) -> Item.Unpack> -> after it)) ;
+  (* fn [ () |-> … ] は () で受けるので、引数の型が決まる。そのほかの fn は、外から決まらないとわからない *)
+  CLam(x | b) |-> b -> {
+    COpen(ys | v | k) |-> { ((ys -> count) = 0)? -> v -> {
+        CVar(y) |-> { (y = x)? -> k -> gather (sc -> withLocal x unitTy) (p -> childAt 1) -> (tk | ik) |->
+                        ((unitTy | tk) -> Ty.TFun | ik) ;
+                      else -> (p -> varAt 0 | "lam" -> fail) } ;
+        else |-> (p -> varAt 0 | "lam" -> fail)
+      } ;
+      else -> (p -> varAt 0 | "lam" -> fail) } ;
+    else |-> (p -> varAt 0 | "lam" -> fail)
+  } ;
+  CPrim(op | args) |-> op -> isArith -> {
+    Yes |-> args -> two -> {
+      Up(a | b) |-> (intTy | b -> check sc intTy (p -> childAt 2) -> after (a -> check sc intTy (p -> childAt 1))) ;
+      Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
+    } ;
+    No |-> args -> two -> {
+      Up(h | t) |-> h -> gather sc (p -> childAt 1) -> (th | ih) |->
+        (th -> Ty.TList | t -> check sc (th -> Ty.TList) (p -> childAt 2) -> after ih) ;
+      Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
+    }
+  } ;
+  CSwitch(s | as | fb) |-> s -> gather sc (p -> childAt 1) -> (ts | is) |->
+    as -> switchArms sc ts 2 p -> (sums | ress | bodies | ib) |->
+    (p -> varAt 0 | p -> varAt (0 - 1) | p -> varAt (0 - 2)) -> (r | up | down) |-> fb -> {
+      Fall(x | k) |-> k -> gather (sc -> withLocal x ts) (p -> childAt ((as -> count) + 2)) -> (te | ie) |->
+        (r | <(bodies -> after <te> | r | up | down) -> Item.Join> -> after ie -> after ib
+             -> after (<(ts | sums | ress | as | () -> Truth.No) -> Item.Shape> -> after is)) ;
+      Stop |->
+        (r | <(bodies | r | up | down) -> Item.Join> -> after ib
+             -> after (<(ts | sums | ress | as | () -> Truth.Yes) -> Item.Shape> -> after is))
+    } ;
+  CGuard(gs | e) |-> gs -> guardArms sc 1 p -> (bodies | ib) |->
+    e -> gather sc (p -> childAt ((gs -> count) + 1)) -> (te | ie) |->
+    (p -> varAt 0 | p -> varAt (0 - 1) | p -> varAt (0 - 2)) -> (r | up | down) |->
+    (r | <(bodies -> after <te> | r | up | down) -> Item.Join> -> after ie -> after ib)
+};
+
+(* 期待する型 want に合わせて見る。fn は、引数の型を外から決める *)
+check sc want p := _ -> e |-> e -> {
+  CLam(x | b) |-> want -> shapeOf sc -> {
+    TFun(pa | r) |-> b -> check (sc -> withLocal x pa) r (p -> childAt 1) ;
+    else |-> e -> gather sc p -> (t | is) |-> <(want | t) -> Item.Fits> -> after is
+  } ;
+  else |-> e -> gather sc p -> (t | is) |-> <(want | t) -> Item.Fits> -> after is
+};
+
+gatherAll sc i p := _ -> (:)? -> {
+  Up(h | rest) |-> h -> gather sc (p -> childAt i) -> (t | is) |->
+    rest -> gatherAll sc (i + 1) p -> (ts | is2) |-> ((t | ts) -> (:) | is2 -> after is) ;
+  Down |-> (<> | <>)
+};
+
+listEach sc el i p := _ -> (:)? -> {
+  Up(h | rest) |-> h -> gather sc (p -> childAt i) -> (t | is) |->
+    rest -> listEach sc el (i + 1) p -> after (<(el | t) -> Item.Same> -> after is) ;
+  Down |-> <>
+};
+
+(* Switch の枝。i は枝の番号(Switch の子として)。枝の和の型(2 レールをそろえるため)、構成子の和の並び、
+   本体の型、確かめることを返す *)
+switchArms sc ts i p := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> p -> childAt i -> q |->
+    rest -> switchArms sc ts (i + 1) p -> (sums | ress | bodies | is) |->
+    q -> ctorType (sc -> ctorsOf) s t (0 - 1) -> {
+      Up(c2) |-> (c2 -> resultOf | ress) -> (:) ;
+      Down |-> ress
+    } -> ress2 |->
+    q -> ctorType (sc -> ctorsOf) s t 0 -> {
+      Up(ct) |-> ct -> shapeOf sc -> {
+        TFun(pt | res) |-> body -> gather (sc -> withLocal x pt) (q -> childAt 1) -> (tb | ib) |->
+          ((res | sums) -> (:) | ress2 | (tb | bodies) -> (:) | is -> after ib) ;
+        else |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+      } ;
+      Down |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+    }
+  } ;
+  Down |-> (<> | <> | <> | <>)
+};
+
+guardArms sc i p := _ -> (:)? -> {
+  Up(g | rest) |-> g -> { GArm(t | args | x | body) |-> p -> childAt i -> q |->
+    args -> bindOf sc t q -> (bt | ia) |->
+    body -> gather (sc -> withLocal x bt) (q -> childAt ((args -> count) + 1)) -> (tb | ib) |->
+    rest -> guardArms sc (i + 1) p -> (bodies | is) |->
+    ((tb | bodies) -> (:) | is -> after (ib -> after ia)) } ;
+  Down |-> (<> | <>)
+};
+
+(* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り) *)
+bindOf sc t q := _ -> args |-> t -> {
+  Uncons |-> args -> one -> {
+    Up(xs) |-> q -> varAt 0 -> el |-> (<el, el -> Ty.TList> -> Ty.TTup | xs -> check sc (el -> Ty.TList) (q -> childAt 1)) ;
+    Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
+  } ;
+  else |-> args -> two -> {
+    Up(a | b) |-> a -> gather sc (q -> childAt 1) -> (ta | ia) |-> b -> gather sc (q -> childAt 2) -> (tb | ib) |->
+      (unitTy | <(t | ta | tb) -> Item.Compare> -> after ib -> after ia) ;
+    Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
+  }
+};
+
+(* ---- 解く ---- *)
 
 (* 流れてくる値の型と、枝の構成子の和(rs)を合わせる。2 つ以上の和が並ぶなら、流れてくる値は下のレーンの並び *)
-fitFlow? : Arm* => Ty => (Ty* | St) => u'St +| d'Problem;
-fitFlow? arms ts := _ -> (rs | st) |-> arms -> oneSum -> {
+fitFlow? : Arm* => Ty => Ty* => St => u'St +| d'Problem;
+fitFlow? as ts rs := _ -> st |-> as -> oneSum -> {
   Yes |-> ts -> prune st -> {
     TLane(l) |-> st -> laneFits? ts (rs -> mkLane st) ;
     else |-> rs -> (:)? -> { Up(r | more) |-> st -> unifyOr? ts r ; Down |-> st -> inU }
@@ -618,257 +781,83 @@ fitFlow? arms ts := _ -> (rs | st) |-> arms -> oneSum -> {
   }
 };
 
-tupleOf : (Ty* | St) => (Ty | St);
-tupleOf := _ -> (ts | st) |-> (ts -> Ty.TTup | st);
-
-resultOf : St => Ty => Ty;
-resultOf st := _ -> t |-> t -> prune st -> { TFun(p | r) |-> r ; else |-> t };
-
-(* 枝の構成子の、和の型の列(和の型の並びを作るため) *)
-armResults : Ctor* => Arm* => St => (Ty* | St);
-rec armResults cs arms := _ -> st |-> arms -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> st -> ctorType cs s t -> {
-    Up(ct | s1) |-> s1 -> armResults cs rest -> (rs | s2) |-> ((ct -> resultOf s1 | rs) -> (:) | s2) ;
-    Down |-> st -> armResults cs rest
-  } } ;
-  Down |-> (<> | st)
-};
-
-rec synth? : Scope => St => Core => u'(Ty | St) +| d'Problem
-and check? : Scope => Ty => St => Core => u'St +| d'Problem
-and fitsInto? : Ty => (Ty | St) => u'St +| d'Problem
-and bodyWith? : Str => Core => Scope => (Ty | St) => u'(Ty | St) +| d'Problem
-and callWith? : Core => Scope => (Ty | St) => u'(Ty | St) +| d'Problem
-and synthAll? : Scope => St => Core* => u'(Ty* | St) +| d'Problem
-and synthRest? : Core* => Scope => (Ty | St) => u'(Ty* | St) +| d'Problem
-and listEach? : Scope => Ty => St => Core* => u'St +| d'Problem
-and listNext? : Scope => Ty => Core* => (Ty | St) => u'St +| d'Problem
-and listFrom? : Scope => Ty => Core* => St => u'St +| d'Problem
-and synthIn? : Scope => Core => St => u'(Ty | St) +| d'Problem
-and checkIn? : Scope => Ty => Core => St => u'St +| d'Problem
-and inject? : Scope => Int => Int => Core => St => u'(Ty | St) +| d'Problem
-and proj? : Int => (Ty | St) => u'(Ty | St) +| d'Problem
-and open? : Scope => Str* => Core => (Ty | St) => u'(Ty | St) +| d'Problem
-and lam? : Scope => Str => Core => St => u'(Ty | St) +| d'Problem
-and prim? : Scope => Prim => Core* => St => u'(Ty | St) +| d'Problem
-and consOf? : Scope => Core => (Ty | St) => u'(Ty | St) +| d'Problem
-and switch? : Scope => Arm* => Fallback => (Ty | St) => u'(Ty | St) +| d'Problem
-and armsIn? : Scope => Ty => Arm* => St => u'(ArmIn* | St) +| d'Problem
-and armIn? : Str => Core => Ty => Ty => (Ty | St) => u'(ArmIn | St) +| d'Problem
-and armRest? : Scope => Ty => Arm* => (ArmIn | St) => u'(ArmIn* | St) +| d'Problem
-and shapeFlow? : Scope => Arm* => Fallback => Ty => (ArmIn* | St) => u'(Ty | St) +| d'Problem
-and armBodies? : Scope => Arm* => ArmIn* => Fallback => Ty => St => u'(Ty | St) +| d'Problem
-and armBodyEach? : Scope => St => ArmIn* => u'(Ty* | St) +| d'Problem
-and armBodyNext? : Scope => ArmIn* => (Ty | St) => u'(Ty* | St) +| d'Problem
-and joinWith? : Ty* => (Ty | St) => u'(Ty | St) +| d'Problem
-and guardBody? : Scope => Str => Core => GArm* => (Ty | St) => u'(Ty* | St) +| d'Problem
-and compareTypes? : Test => Ty => (Ty | St) => u'(Ty | St) +| d'Problem
-and withElse? : Scope => Fallback => Ty => (Ty* | St) => u'(Ty | St) +| d'Problem
-and guardArms? : Scope => St => GArm* => u'(Ty* | St) +| d'Problem
-and guardRest? : Scope => GArm* => (Ty | St) => u'(Ty* | St) +| d'Problem
-and bindOf? : Scope => Test => St => Core* => u'(Ty | St) +| d'Problem
-and compare? : Scope => Test => Core => Core => St => u'(Ty | St) +| d'Problem
-and compareWith? : Scope => Test => Core => (Ty | St) => u'(Ty | St) +| d'Problem
-and guardElse? : Scope => Core => (Ty* | St) => u'(Ty | St) +| d'Problem;
-
-synth? sc st := _ -> {
-  CVar(x) |-> sc -> { Scope(ls | ks | cs) |-> ls -> lookup x -> {
-    Up(t) |-> (t | st) -> inU ;
-    Down |-> ks -> lookup x -> { Up(t) |-> t -> instantiate st -> inU ; Down |-> "var" -> unknown }
-  } } ;
-  CInt(n) |-> (intTy | st) -> inU ;
-  CStr(s) |-> (strTy | st) -> inU ;
-  CLet(x | v | k) |-> v -> synth? sc st ->? bodyWith? x k sc ;
-  CApp(f | a) |-> f -> {
-    (* その場で呼ぶ fn: 引数の型が、fn の引数の型になる(let と同じ) *)
-    CLam(x | b) |-> a -> synth? sc st ->? bodyWith? x b sc ;
-    else |-> f -> synth? sc st ->? callWith? a sc
+(* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
+alignSums? : Ty => Ty* => St => u'St +| d'Problem;
+rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
+  Up(res | rest) |-> (ts -> isSum st | res -> isSum st) -> (a | b) |-> a -> both b -> {
+    Yes |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
+    No |-> st -> alignSums? ts rest
   } ;
-  CTuple(xs) |-> xs -> synthAll? sc st ->? tupleOf ;
-  CList(xs) |-> st -> fresh -> (el | s1) |-> xs -> listEach? sc el s1 ->? withTy (el -> Ty.TList) ;
-  CInject(s | t | p) |-> st -> inject? sc s t p ;
-  CProj(i | t) |-> t -> synth? sc st ->? proj? i ;
-  COpen(xs | t | k) |-> t -> synth? sc st ->? open? sc xs k ;
-  CLam(x | b) |-> st -> lam? sc x b ;
-  CPrim(op | args) |-> st -> prim? sc op args ;
-  CSwitch(s | arms | fb) |-> s -> synth? sc st ->? switch? sc arms fb ;
-  CGuard(arms | e) |-> arms -> guardArms? sc st ->? guardElse? sc e
-};
-
-(* 期待する型 want に合わせて見る。fn は、引数の型を外から決める *)
-check? sc want st := _ -> e |-> e -> {
-  CLam(x | b) |-> want -> prune st -> {
-    TFun(p | r) |-> b -> check? (sc -> withLocal x p) r st ;
-    else |-> e -> synth? sc st ->? fitsInto? want
-  } ;
-  else |-> e -> synth? sc st ->? fitsInto? want
-};
-fitsInto? want := _ -> (t | st) |-> st -> fits? want t;
-
-bodyWith? x k sc := _ -> (t | st) |-> k -> synth? (sc -> withLocal x t) st;
-callWith? a sc := _ -> (tf | st) |-> tf -> prune st -> {
-  TFun(p | r) |-> a -> check? sc p st ->? withTy r ;
-  else |-> "call" -> unknown
-};
-
-synthAll? sc st := _ -> (:)? -> {
-  Up(h | t) |-> h -> synth? sc st ->? synthRest? t sc ;
-  Down |-> (<> | st) -> inU
-};
-synthRest? t sc := _ -> (th | st) |-> t -> synthAll? sc st ->? consFirst th;
-listEach? sc el st := _ -> (:)? -> {
-  Up(h | t) |-> h -> synth? sc st ->? listNext? sc el t ;
   Down |-> st -> inU
 };
-listNext? sc el t := _ -> (th | st) |-> st -> unifyOr? el th ->? listFrom? sc el t;
-listFrom? sc el t := _ -> st |-> t -> listEach? sc el st;
-synthIn? sc k := _ -> st |-> k -> synth? sc st;
-checkIn? sc want e := _ -> st |-> e -> check? sc want st;
 
-inject? sc s t p := _ -> st |-> st -> ctorType (sc -> ctorsOf) s t -> {
-  Up(ct | s1) |-> ct -> prune s1 -> {
-    TFun(pt | res) |-> p -> check? sc pt s1 ->? withTy res ;
-    else |-> p -> synth? sc s1 ->? freshAfter
-  } ;
-  Down |-> p -> synth? sc st ->? freshAfter
-};
-
-proj? i := _ -> (tt | st) |-> tt -> prune st -> {
-  TTup(l) |-> l -> nth i -> { Up(x) |-> (x | st) -> inU ; Down |-> () -> Problem.ProjRange -> inD } ;
-  TVar(n) |-> "proj" -> unknown ;
-  else |-> () -> Problem.Mismatch -> inD
-};
-
-open? sc xs k := _ -> (tt | st) |-> tt -> prune st -> {
-  TTup(l) |-> { ((l -> count) = (xs -> count))? -> k -> synth? (sc -> withLocals xs l) st ;
-                else -> () -> Problem.OpenCount -> inD } ;
-  TVar(n) |-> { ((xs -> count) = 0)? -> st -> unifyOr? tt unitTy ->? synthIn? sc k ;
-                else -> "open" -> unknown } ;
-  else |-> () -> Problem.Mismatch -> inD
-};
-
-(* fn [ () |-> … ] は () で受けるので、引数の型が決まる。そのほかの fn は、外から決まらないとわからない *)
-lam? sc x b := _ -> st |-> b -> {
-  COpen(ys | v | k) |-> { ((ys -> count) = 0)? -> v -> {
-      CVar(y) |-> { (y = x)? -> k -> synth? (sc -> withLocal x unitTy) st ->? unitFun ;
-                    else -> "lam" -> unknown } ;
-      else |-> "lam" -> unknown
-    } ;
-    else -> "lam" -> unknown } ;
-  else |-> "lam" -> unknown
-};
-
-prim? sc op args := _ -> st |-> op -> isArith -> {
-  Yes |-> args -> two -> {
-    Up(a | b) |-> a -> check? sc intTy st ->? checkIn? sc intTy b ->? withTy intTy ;
-    Down |-> args -> synthAll? sc st ->? freshAfterAll
-  } ;
-  No |-> args -> two -> {
-    Up(h | t) |-> h -> synth? sc st ->? consOf? sc t ;
-    Down |-> args -> synthAll? sc st ->? freshAfterAll
+covered? : Ctor* => Arm* => Ty => Truth => St => u'St +| d'Problem;
+covered? cs as ts needAll := _ -> st |-> ts -> isVar st -> {
+  Yes |-> "switch" -> Problem.Unknown -> problem ;
+  No |-> needAll -> {
+    Yes |-> ts -> missingArms cs as st -> { GapAt(c) |-> c -> Problem.MissingArm -> problem ; NoGap |-> st -> inU } ;
+    No |-> st -> inU
   }
 };
-consOf? sc t := _ -> (th | st) |-> t -> check? sc (th -> Ty.TList) st ->? withTy (th -> Ty.TList);
 
-(* ---- 分ける(Switch) ---- *)
-
-switch? sc arms fb := _ -> (ts | st) |-> st -> armsIn? sc ts arms ->? shapeFlow? sc arms fb ts;
-
-armsIn? sc ts arms := _ -> st |-> arms -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> st -> ctorType (sc -> ctorsOf) s t -> {
-    Up(ct | s1) |-> ct -> prune s1 -> {
-      TFun(pt | res) |-> (pt | s1) -> armIn? x body ts res ->? armRest? sc ts rest ;
-      else |-> ((x | body) -> ArmIn.Untyped | s1) -> armRest? sc ts rest
-    } ;
-    Down |-> ((x | body) -> ArmIn.Untyped | st) -> armRest? sc ts rest
-  } } ;
-  Down |-> (<> | st) -> inU
-};
-(* 2 レールの和なら、流れてくる値の型を、構成子の和の型にそろえる *)
-armIn? x body ts res := _ -> (pt | st) |-> (ts -> isSum st | res -> isSum st) -> (a | b) |-> a -> both b -> {
-  Yes |-> st -> unifyOr? ts res ->? withArm ((x | pt | body) -> ArmIn.Typed) ;
-  No |-> ((x | pt | body) -> ArmIn.Typed | st) -> inU
-};
-armRest? sc ts rest := _ -> (ai | st) |-> st -> armsIn? sc ts rest ->? consFirst ai;
-
-shapeFlow? sc arms fb ts := _ -> (ais | st) |->
-  st -> armResults (sc -> ctorsOf) arms -> fitFlow? arms ts ->? armBodies? sc arms ais fb ts;
-
-armBodies? sc arms ais fb ts := _ -> st |-> ts -> isVar st -> {
-  Yes |-> "switch" -> unknown ;
-  No |-> fb -> {
-    Stop |-> ts -> missingArms (sc -> ctorsOf) arms st -> {
-      GapAt(c) |-> c -> Problem.MissingArm -> inD ;
-      NoGap |-> ais -> armBodyEach? sc st ->? withElse? sc fb ts
-    } ;
-    else |-> ais -> armBodyEach? sc st ->? withElse? sc fb ts
-  }
-};
-armBodyEach? sc st := _ -> (:)? -> {
-  Up(ai | rest) |-> ai -> {
-    Typed(x | pt | body) |-> body -> synth? (sc -> withLocal x pt) st ->? armBodyNext? sc rest ;
-    Untyped(x | body) |-> "arm" -> Problem.Unknown -> inD
-  } ;
-  Down |-> (<> | st) -> inU
-};
-(* else は、分けた値そのものを受ける *)
-armBodyNext? sc rest := _ -> (t | st) |-> rest -> armBodyEach? sc st ->? consFirst t;
-withElse? sc fb ts := _ -> (bodies | st) |-> fb -> {
-  Fall(x | k) |-> k -> synth? (sc -> withLocal x ts) st ->? joinWith? bodies ;
-  Stop |-> st -> join? bodies
-};
-(* 枝の型の列の最後に、else の型を足してまとめる *)
-joinWith? bodies := _ -> (te | st) |-> st -> join? (bodies -> appendTo <te>);
-
-(* ---- テストで腕を選ぶ(Guard) ---- *)
-
-guardArms? sc st := _ -> (:)? -> {
-  Up(g | rest) |-> g -> { GArm(t | args | x | body) |->
-    args -> bindOf? sc t st ->? guardBody? sc x body rest } ;
-  Down |-> (<> | st) -> inU
-};
-guardBody? sc x body rest := _ -> (bt | st) |-> body -> synth? (sc -> withLocal x bt) st ->? guardRest? sc rest;
-guardRest? sc rest := _ -> (t | st) |-> rest -> guardArms? sc st ->? consFirst t;
-
-(* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り) *)
-bindOf? sc t st := _ -> args |-> t -> {
-  Uncons |-> args -> one -> {
-    Up(xs) |-> st -> fresh -> (el | s1) |-> xs -> check? sc (el -> Ty.TList) s1 ->?
-      withTy (<el, el -> Ty.TList> -> Ty.TTup) ;
-    Down |-> args -> synthAll? sc st ->? freshAfterAll
-  } ;
-  else |-> args -> two -> {
-    Up(a | b) |-> st -> compare? sc t a b ;
-    Down |-> args -> synthAll? sc st ->? freshAfterAll
-  }
-};
-compare? sc t a b := _ -> st |-> a -> synth? sc st ->? compareWith? sc t b;
-compareWith? sc t b := _ -> (ta | st) |-> b -> synth? sc st ->? compareTypes? t ta;
-compareTypes? t ta := _ -> (tb | s1) |-> s1 -> unify? ta tb -> {
-  Down |-> () -> Problem.CompareDifferent -> inD ;
+compared? : Test => Ty => Ty => St => u'St +| d'Problem;
+compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
+  Down |-> () -> Problem.CompareDifferent -> problem ;
   Up(s2) |-> ta -> prune s2 -> pa |-> pa -> {
-    TVar(n) |-> "compare" -> unknown ;
+    TVar(n) |-> "compare" -> Problem.Unknown -> problem ;
     else |-> t -> {
-      Eq |-> pa -> hasFun s2 -> { Yes |-> () -> Problem.CompareFunction -> inD ; No |-> (unitTy | s2) -> inU } ;
+      Eq |-> pa -> hasFun s2 -> { Yes |-> () -> Problem.CompareFunction -> problem ; No |-> s2 -> inU } ;
       Lt |-> pa -> {
         TCon(n | xs) |-> n -> isNumeric -> {
-          Yes |-> (unitTy | s2) -> inU ;
-          No |-> { (n = "Str")? -> { ((xs -> count) = 0)? -> (unitTy | s2) -> inU ; else -> () -> Problem.LessType -> inD } ;
-                   else -> () -> Problem.LessType -> inD }
+          Yes |-> s2 -> inU ;
+          No |-> { (n = "Str")? -> { ((xs -> count) = 0)? -> s2 -> inU ; else -> () -> Problem.LessType -> problem } ;
+                   else -> () -> Problem.LessType -> problem }
         } ;
-        else |-> () -> Problem.LessType -> inD
+        else |-> () -> Problem.LessType -> problem
       } ;
-      Uncons |-> (unitTy | s2) -> inU
+      Uncons |-> s2 -> inU
     }
   }
 };
-guardElse? sc e := _ -> (bodies | st) |-> e -> synth? sc st ->? joinWith? bodies;
+
+(* 確かめることを 1 つ見る *)
+step? : Ctor* => Item => St => u'St +| d'Problem;
+step? cs item := _ -> st |-> item -> {
+  Same(a | b) |-> st -> unifyOr? a b ;
+  Fits(w | g) |-> st -> fits? w g ;
+  Fail(pr) |-> pr -> problem ;
+  Pick(i | tt | r) |-> tt -> prune st -> {
+    TTup(l) |-> l -> nth i -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
+    TVar(n) |-> "proj" -> Problem.Unknown -> problem ;
+    else |-> () -> Problem.Mismatch -> problem
+  } ;
+  Unpack(n | tt | vs) |-> tt -> prune st -> {
+    TTup(l) |-> { ((l -> count) = n)? -> st -> unify? (vs -> Ty.TTup) (l -> Ty.TTup) -> { Up(s1) |-> s1 -> inU ; Down |-> () -> Problem.Mismatch -> problem } ;
+                  else -> () -> Problem.OpenCount -> problem } ;
+    TVar(m) |-> { (n = 0)? -> st -> unifyOr? tt unitTy ; else -> "open" -> Problem.Unknown -> problem } ;
+    else |-> () -> Problem.Mismatch -> problem
+  } ;
+  Call(tf | ta | r) |-> tf -> prune st -> {
+    TFun(pa | res) |-> st -> fits? pa ta ->? unifyOr? r res ;
+    else |-> "call" -> Problem.Unknown -> problem
+  } ;
+  Compare(t | ta | tb) |-> st -> compared? t ta tb ;
+  Shape(ts | sums | ress | as | needAll) |-> st -> alignSums? ts sums ->? fitFlow? as ts ress ->? covered? cs as ts needAll ;
+  Join(ts | r | up | down) |-> st -> join? ts r up down
+};
+
+solve? : Ctor* => Item* => St => u'St +| d'Problem;
+rec solve? cs items := _ -> st |-> items -> (:)? -> {
+  Up(i | rest) |-> st -> step? cs i ->? solve? cs rest ;
+  Down |-> st -> inU
+};
 
 (* ---- プログラム ----
    定義を上から順に確かめる。
    - シグネチャのある定義は、本体をシグネチャの型で確かめる。
    - シグネチャのない関数(と、呼び合う組の定義)は、それだけで見つかったことになる(関数にはシグネチャが要る)。
-   - シグネチャのない値の定義は、式から型を組み立てて、下の定義で使う。 *)
+   - シグネチャのない値の定義は、式から型を組み立てて、下の定義で使う。
+   定義の場所は、上から数えた番号 <d>。当てはめの表は、定義をまたいで次へ渡す *)
 
 isLam : Core => Truth;
 isLam := _ -> { CLam(x | b) |-> () -> Truth.Yes ; else |-> () -> Truth.No };
@@ -876,50 +865,55 @@ isLam := _ -> { CLam(x | b) |-> () -> Truth.Yes ; else |-> () -> Truth.No };
 either : Truth => Truth => Truth;
 either a := _ -> { Yes |-> () -> Truth.Yes ; No |-> a };
 
-failAt : Str => Problem => u'((Str | Ty)* | St) +| d'Failure;
+(* 定義をまたいで渡すもの: 定義の名前の型、当てはめの表、次の定義の番号 *)
+type Known := Known ((Str | Ty)* | St | Int);
+
+failAt : Str => Problem => u'Known +| d'Failure;
 failAt x := _ -> p |-> (x | p) -> Failure.Failure -> inD;
 
-topScope : Ctor* => (Str | Ty)* => Scope;
-topScope cs := _ -> ks |-> (<> | ks | cs) -> Scope.Scope;
+topScope : Ctor* => (Str | Ty)* => St => Scope;
+topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> Scope.Scope;
 
-rec checkDefs? : Ctor* => (Str | Ty)* => Truth => ((Str | Ty)* | St) => Def* => u'((Str | Ty)* | St) +| d'Failure
-and checkDef? : Ctor* => (Str | Ty)* => Truth => Def* => Str => Core => ((Str | Ty)* | St) => u'((Str | Ty)* | St) +| d'Failure;
-
-checkDefs? cs sigs inRec ks := _ -> ds |-> ds -> (:)? -> {
-  Up(d | rest) |-> d -> { Def(x | c) |-> ks -> checkDef? cs sigs inRec rest x c } ;
-  Down |-> ks -> inU
-};
-checkDef? cs sigs inRec rest x c := _ -> (known | st) |-> sigs -> lookup x -> {
-  Up(t) |-> c -> check? (known -> topScope cs) (t -> rigid) st -> {
-    Up(s1) |-> rest -> checkDefs? cs sigs inRec (known | s1) ;
+checkDef? : Ctor* => (Str | Ty)* => Truth => Str => Core => Known => u'Known +| d'Failure;
+checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup x -> {
+  Up(t) |-> st -> solve? cs (c -> check sc (t -> rigid) at) -> {
+    Up(s1) |-> (ks | s1 | d + 1) -> Known.Known -> inU ;
     Down(p) |-> p -> failAt x
   } ;
   Down |-> c -> isLam -> either inRec -> {
     Yes |-> () -> Problem.NeedSignature -> failAt x ;
-    No |-> c -> synth? (known -> topScope cs) st -> {
-      Up(t | s1) |-> rest -> checkDefs? cs sigs inRec (((x | t) -> consTo known) | s1) ;
+    No |-> c -> gather sc at -> (t | is) |-> st -> solve? cs is -> {
+      Up(s1) |-> (((x | t) -> consTo ks) | s1 | d + 1) -> Known.Known -> inU ;
       Down(p) |-> p -> failAt x
     }
   }
-};
+} };
 
-rec checkGroups? : Ctor* => (Str | Ty)* => ((Str | Ty)* | St) => Group* => u'((Str | Ty)* | St) +| d'Failure
-and checkGroupsFrom? : Ctor* => (Str | Ty)* => Group* => ((Str | Ty)* | St) => u'((Str | Ty)* | St) +| d'Failure;
-checkGroups? cs sigs ks := _ -> (:)? -> {
+rec checkDefs? : Ctor* => (Str | Ty)* => Truth => Known => Def* => u'Known +| d'Failure
+and checkDefsFrom? : Ctor* => (Str | Ty)* => Truth => Def* => Known => u'Known +| d'Failure;
+checkDefs? cs sigs inRec kn := _ -> (:)? -> {
+  Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> checkDef? cs sigs inRec x c ->? checkDefsFrom? cs sigs inRec rest } ;
+  Down |-> kn -> inU
+};
+checkDefsFrom? cs sigs inRec rest := _ -> kn |-> rest -> checkDefs? cs sigs inRec kn;
+
+rec checkGroups? : Ctor* => (Str | Ty)* => Known => Group* => u'Known +| d'Failure
+and checkGroupsFrom? : Ctor* => (Str | Ty)* => Group* => Known => u'Known +| d'Failure;
+checkGroups? cs sigs kn := _ -> (:)? -> {
   Up(g | rest) |-> g -> {
-    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.No) ks ->? checkGroupsFrom? cs sigs rest ;
-    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.Yes) ks ->? checkGroupsFrom? cs sigs rest
+    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.No) kn ->? checkGroupsFrom? cs sigs rest ;
+    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.Yes) kn ->? checkGroupsFrom? cs sigs rest
   } ;
-  Down |-> ks -> inU
+  Down |-> kn -> inU
 };
-checkGroupsFrom? cs sigs rest := _ -> ks |-> rest -> checkGroups? cs sigs ks;
+checkGroupsFrom? cs sigs rest := _ -> kn |-> rest -> checkGroups? cs sigs kn;
 
-passed : ((Str | Ty)* | St) => ();
-passed := _ -> (ks | st) |-> ();
+passed : Known => ();
+passed := _ -> kn |-> ();
 
 (* プログラムを検査する。cs は構成子の表、sigs は利用者のシグネチャ。見つかったら、最初のものを Down で *)
 checkProgram? : Ctor* => (Str | Ty)* => Group* => u'() +| d'Failure;
-checkProgram? cs sigs := _ -> checkGroups? cs sigs (sigs | (0 | <>) -> St.St) ->? passed;
+checkProgram? cs sigs := _ -> checkGroups? cs sigs ((sigs | <> -> St.St | 1) -> Known.Known) ->? passed;
 
 (* ---- 試し: 小さいプログラムを手で組む ---- *)
 
