@@ -7,6 +7,7 @@ saralib-std/
   std/          使う人の標準(Racket の racket/base にあたる)
     lang/       std.lang: 言語を扱う型
   core/         Core という言語の定義と検証(Racket の syntax/ や compiler/ にあたる)
+  eval/         Core を実行するもの(core eval)の正本
 ```
 
 ## 二種類の矢印
@@ -52,5 +53,5 @@ GHC が前のリリースのコンパイラで次を組み立てるのと同じ�
 
 ## まだ決めていないこと
 
-- cotta の `stage0/prelude.sara` と `stage0/core_eval.sara` を、ここの正本にするか。そのとき cotta は、ここを読むか、写しを持つか。
+- cotta の `stage0/prelude.sara` を、ここの正本にするか。
 - sara2core を `core/` の隣に置く時期。
