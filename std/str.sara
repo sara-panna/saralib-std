@@ -5,3 +5,15 @@
 
 (* 区間: UTF-8 のバイトの半開区間 [start, end)(sara-lang の types-and-stdlib.md のとおり) *)
 type Span := ( start: Int | end: Int );
+
+(* 字(Unicode のスカラ値)の並び *)
+scalars : Str => Char*;
+rec scalars := _ -> unconsScalar? -> { Up(c | rest) |-> (c | rest -> scalars) -> (:) ; Down |-> <> };
+
+(* 字が数字(0 から 9)か *)
+digit? : Char => u'Char +| d'Char;
+digit? := _ -> c |-> (c -> codePoint | '0' -> codePoint | '9' -> codePoint) -> (x | lo | hi) |-> {
+  (x < lo)? -> c -> 下 ;
+  (hi < x)? -> c -> 下 ;
+  else -> c -> 上
+};

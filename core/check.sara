@@ -62,6 +62,7 @@ type Ctor := Ctor (Int | Int | Str | Str | Scheme);
 
 intTy := ("Int" | <>) -> Ty.TCon;
 strTy := ("Str" | <>) -> Ty.TCon;
+charTy := ("Char" | <>) -> Ty.TCon;
 unitTy := <> -> Ty.TTup;
 
 (* 数の型は、リテラルの幅が期待型で決まるので、たがいに合うものとして通す *)
@@ -548,6 +549,15 @@ two := _ -> (:)? -> {
 isArith : Prim => Truth;
 isArith := _ -> { Cons |-> () -> Truth.No ; else |-> () -> Truth.Yes };
 
+(* 引数が 1 つの演算: (引数の型 | 結果の型)。concat : Str* => Str、codePoint : Char => Int、lenBytes : Str => Int *)
+unaryOf : Prim => u'(Ty | Ty) +| d'();
+unaryOf := _ -> {
+  Concat |-> (strTy -> Ty.TList | strTy) -> inU ;
+  CodePoint |-> (charTy | intTy) -> inU ;
+  LenBytes |-> (strTy | intTy) -> inU ;
+  else |-> () -> inD
+};
+
 (* ---- 集める ---- *)
 
 (* 確かめること。解くときに、並んだ順に見る *)
@@ -617,6 +627,7 @@ gather sc p := _ -> {
   } } ;
   CInt(n) |-> (intTy | <>) ;
   CStr(s) |-> (strTy | <>) ;
+  CChar(c) |-> (charTy | <>) ;
   CLet(x | v | k) |-> v -> gather sc (p -> childAt 1) -> (tv | iv) |->
     k -> gather (sc -> withLocal x tv) (p -> childAt 2) -> (tk | ik) |-> (tk | ik -> after iv) ;
   CApp(f | a) |-> f -> {
@@ -654,15 +665,21 @@ gather sc p := _ -> {
       else -> (p -> varAt 0 | "lam" -> fail) } ;
     else |-> (p -> varAt 0 | "lam" -> fail)
   } ;
-  CPrim(op | args) |-> op -> isArith -> {
-    Yes |-> args -> two -> {
-      Up(a | b) |-> (intTy | b -> check sc intTy (p -> childAt 2) -> after (a -> check sc intTy (p -> childAt 1))) ;
+  CPrim(op | args) |-> op -> unaryOf -> {
+    Up(want | res) |-> args -> one -> {
+      Up(a) |-> (res | a -> check sc want (p -> childAt 1)) ;
       Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
     } ;
-    No |-> args -> two -> {
-      Up(h | t) |-> h -> gather sc (p -> childAt 1) -> (th | ih) |->
-        (th -> Ty.TList | t -> check sc (th -> Ty.TList) (p -> childAt 2) -> after ih) ;
-      Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
+    Down |-> op -> isArith -> {
+      Yes |-> args -> two -> {
+        Up(a | b) |-> (intTy | b -> check sc intTy (p -> childAt 2) -> after (a -> check sc intTy (p -> childAt 1))) ;
+        Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
+      } ;
+      No |-> args -> two -> {
+        Up(h | t) |-> h -> gather sc (p -> childAt 1) -> (th | ih) |->
+          (th -> Ty.TList | t -> check sc (th -> Ty.TList) (p -> childAt 2) -> after ih) ;
+        Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
+      }
     }
   } ;
   CSwitch(s | as | fb) |-> s -> gather sc (p -> childAt 1) -> (ts | is) |->
@@ -732,10 +749,19 @@ guardArms sc i p := _ -> (:)? -> {
   Down |-> (<> | <>)
 };
 
-(* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り) *)
+(* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り)、
+   UnconsScalar は (先頭の Char | 残りの Str)、SliceSpan は切り出した Str *)
 bindOf sc t q := _ -> args |-> t -> {
   Uncons |-> args -> one -> {
     Up(xs) |-> q -> varAt 0 -> el |-> (<el, el -> Ty.TList> -> Ty.TTup | xs -> check sc (el -> Ty.TList) (q -> childAt 1)) ;
+    Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
+  } ;
+  UnconsScalar |-> args -> one -> {
+    Up(s) |-> (<charTy, strTy> -> Ty.TTup | s -> check sc strTy (q -> childAt 1)) ;
+    Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
+  } ;
+  SliceSpan |-> args -> two -> {
+    Up(s | sp) |-> (strTy | sp -> check sc (<intTy, intTy> -> Ty.TTup) (q -> childAt 2) -> after (s -> check sc strTy (q -> childAt 1))) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
   else |-> args -> two -> {
@@ -794,7 +820,7 @@ compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
         } ;
         else |-> () -> Problem.LessType -> problem
       } ;
-      Uncons |-> s2 -> inU
+      else |-> s2 -> inU
     }
   }
 };

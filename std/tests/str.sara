@@ -1,0 +1,2 @@
+(* 出力: main = (<'a', 'あ', 'b'> | <> | Up '7' | Down 'x' | Up "あ" | Down ()) *)
+main := ("aあb" -> scalars | "" -> scalars | '7' -> digit? | 'x' -> digit? | ("aあb" | (1 | 4)) -> sliceSpan? | ("aあb" | (1 | 2)) -> sliceSpan?);
