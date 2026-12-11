@@ -1,0 +1,57 @@
+(* std.lang: 言語を扱う型。
+   std だけに依存する(std <- std.lang <- core)。
+
+   2026-12-11 に決めたこと:
+   - 底: 素材は「音声 +| テキスト」のどちらか一方。もう一方は、上に重ねる層の 1 つになる。
+     録音が底なら、書き起こしは表記の層。テキストが底なら、読み(音素やモーラ)は韻律の層。
+   - 層: 表記、韻律、形態・統語、意味・語用の 4 つ。どれも「素材の区間に貼った SpanItem の列」。
+     層どうしは木でつながず、同じ区間を指すことでそろう(research-notes の「層どうしを区間で結ぶ」)。
+   - 発話: 4 つの層の中身を型引数にする。言語は、この 4 つの型引数の組として表す。使わない層は ()。
+   - SpanItem: 仕様の名前のまま。span は Span* にして、離れた区間も 1 つの値で指せるようにする
+     (ドイツ語の分離動詞 aufstehen: "Ich stehe um sieben Uhr auf" の stehe と auf)。
+   - 曖昧さ: 解析で割れた候補は、文ごと下のレーンへ流さず、層の中で分かれて合流する形(Step)で持つ。
+     下のレーンは、解析そのものができなかったときのために取っておく。
+
+   sara-lang の types-and-stdlib.md の std.lang と違うところ(仕様に戻すのは、これから):
+   - SpanItem の span が Span ではなく Span*。
+   - Utterance P M S の代わりに、発話 表 韻 形 意。表記(仕様では SurfaceUnit* で決め打ち)も型引数にそろえ、
+     raw: Str の代わりに 素材 を持つ。
+
+   cotta の stage0 で確かめたこと(2026-12-11): 和の型(素材、Step、GlossKind、SurfaceUnit、AlignKind)は読めて、
+   構成子で作って枝で分けられる。束の別名(SpanItem、LangTag、発話、Alignment、Parallel のように
+   := の右が ( … ) のもの)は、stage0 の構文解析がまだ読めない。 *)
+
+(* ---- 底 ---- *)
+
+(* 区間(Span)の数は、音声なら標本の番号、テキストなら UTF-8 のバイト *)
+type 素材 := 音声 ( 標本: Int* | 毎秒: Int ) +| テキスト Str;
+
+(* ---- 層 ---- *)
+
+(* 素材の区間に貼った、値 1 つ *)
+type SpanItem A := ( span: Span* | value: A );
+
+(* 層の 1 歩。Fork は分かれ道で、候補ごとに Step の列を 1 本ずつ持つ。候補の中にまた Fork を書ける。
+   「にわにはにわとりがいる」の形態の層:
+     One 庭, One に, One は, Fork <<One 鶏>, <One 二羽, One 鳥>>, One が, One いる *)
+type Step A := One (SpanItem A) +| Fork ((Step A)*)*;
+
+(* ---- 発話 ---- *)
+
+type LangTag := ( lang: Str | script: Opt Str | region: Opt Str );
+
+(* 表: 表記、韻: 韻律、形: 形態・統語、意: 意味・語用。どれも層の中身の型 *)
+type 発話 表 韻 形 意 := ( 素材: 素材 | 言語: LangTag
+                       | 表記: (Step 表)* | 韻律: (Step 韻)* | 形態: (Step 形)* | 意味: (Step 意)* );
+
+(* ---- 仕様のまま写したもの ---- *)
+
+(* 表記の層の中身の候補。ルビや読み仮名などの注を持てる *)
+type GlossKind := Ruby +| SoundNote +| TermDual +| Marginalia;
+type SurfaceUnit := Plain Str +| Annotated ( base: Str | gloss: Str | kind: GlossKind );
+
+(* 対訳: 2 つの発話の区間どうしを結ぶ。
+   TermDual は GlossKind にもあるので、使うところでは AlignKind.TermDual のように型を書く *)
+type AlignKind := Literal +| StructuralShift +| TermDual +| PragmaticGloss;
+type Alignment := ( src: Span* | tgt: Span* | kind: AlignKind | note: Str );
+type Parallel Src Tgt := ( source: Src | target: Tgt | links: Alignment* );
