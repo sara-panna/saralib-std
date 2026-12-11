@@ -6,6 +6,16 @@ Core は sara の部分集合なので、Core の検証も sara で書けます�
 
 `std` と `std.lang` を使えます(std は use なしで、std.lang は `use std.lang;` で)。
 
+## lex.sara
+
+sara2core の最初の段、字句です。`lex? : Str => u'Token* +| d'LexErr`。`use core.lex;` で読みます。
+
+- 字句は `Token (種類 | 区間 | 前に空白があるか)`。区間は std の `Span`(UTF-8 のバイトの半開区間)です。
+- 空白とコメントは読み飛ばして、次の字句の `Spaced` / `Tight` に残します。コメントそのものは持ちません(2026-12-11 に決めた形)。比較の `<` とリストの始まりの `<` の見分けも、この印で構文の段がします。
+- `→`、`↦`、`「 」` は、`->`、`|->`、`[ ]` と同じ記号の字句にします。
+- cotta の stage0 の字句と、テストのプログラム 139 個で同じ字句になります。まだ読まないもの(f"…"、core の印、小数など)は、ファイルの先頭に書いてあります。
+- テストは `core/tests/lex.sara` です。
+
 ## types.sara
 
 Core の形(`Core`、`Arm`、`Fallback`、`Prim`、`Test`、`GArm`、`Def`、`Group`)です。cotta の `stage0/core.ml` の core と同じです。

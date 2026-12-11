@@ -1,7 +1,7 @@
 #!/bin/sh
 # saralib-std のテスト。リポジトリのルートで: COTTA=../cotta sh tests/run.sh
 #   cotta を先に dune build しておく。
-#   SARALIB をこのリポジトリにして動かす。std/ の直下は use なしで読まれ、ほかは各テストの先頭の use で読まれる。
+#   std/tests と core/tests のテストを、SARALIB をこのリポジトリにして動かす。std/ の直下は use なしで読まれ、ほかは各テストの先頭の use で読まれる。
 #   - 1 行目の (* 出力: … *) と、stage0(isara)の出力が同じこと。
 #   - 同じプログラムを sara2c で C にして、cc で動かした結果も同じこと(CC で変えられる。既定は cc)。
 cd "$(dirname "$0")/.." || exit 2
@@ -14,7 +14,7 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 export SARALIB=$PWD
 ok=0; bad=0
-for f in std/tests/*.sara; do
+for f in std/tests/*.sara core/tests/*.sara; do
   name=$(basename "$f" .sara)
   cp "$f" "$TMP/$name.sara"
   want=$(head -1 "$f" | sed -n 's/^(\* 出力: \(.*\) \*)$/\1/p')
