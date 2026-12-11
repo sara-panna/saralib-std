@@ -4,7 +4,12 @@ Core という言語の定義と検証です。`(*# core #*)` の印は、ここ
 
 Core は sara の部分集合なので、Core の検証も sara で書けます。core eval や、いずれの sara2core も、ここの隣に役目の名前で並べます。
 
-`std` と `std.lang` を使えます。
+`std` と `std.lang` を使えます(std は use なしで、std.lang は `use std.lang;` で)。
+
+## types.sara
+
+Core の形(`Core`、`Arm`、`Fallback`、`Prim`、`Test`、`GArm`、`Def`、`Group`)です。cotta の `stage0/core.ml` の core と同じです。
+`check.sara` と `eval/core_eval.sara` は、先頭の `use core.types;` でこれを読みます(2026-12-11 から。それまでは両方に書いて、同じかをテストで見ていました)。
 
 ## check.sara
 
@@ -30,7 +35,3 @@ cotta の `sh sara2c/tests/run.sh` の `[検査の差分]` が、cotta のテス
 - 下のレーンの並べ方と、同じ型かどうかを、写しは型を書いた文字列で決めます。ここは型の形で決めます。名前だけの型が並ぶふつうの場合は、同じ結果になります。
 - 束のラベルは持ちません(型が合うかには使わないため)。
 - 見つかったことの中身は、文面ではなく `Problem` の値です。写しの文面には型の名前が入りますが、ここでは種類だけです(sara に文字列をつなぐ演算がまだないため)。
-
-### Core の型の写し
-
-sara にはまだモジュールがないので、Core の型(`type Core` から `type Group` まで)は `eval/core_eval.sara` とここの両方に書いてあります。cotta のテスト(`[Core の型]`)が、2 つが同じかを確かめます。
