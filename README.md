@@ -1,10 +1,10 @@
-# saralib-std 📚
+# saralib-std 
 
 ![status](https://img.shields.io/badge/status-experimental-orange)
 
 > **Libraries for sara, written in sara.** *Sarari* (さらり) for short.
 
-## 🗂️ Layout
+## Layout
 
 | Directory | Holds |
 |---|---|
@@ -13,7 +13,7 @@
 | `core/` | the definition and checking of Core, the small language sara is lowered to |
 | `eval/` | the evaluator for Core |
 
-## 🔀 Two kinds of arrows
+## Two kinds of arrows
 
 ```mermaid
 flowchart LR
@@ -32,10 +32,10 @@ flowchart LR
 > [!TIP]
 > A hand-written OCaml copy of the checker and evaluator lives in [cotta](https://github.com/sara-panna/cotta). A mistake in `std` cannot break the tool that checks it.
 
-## 📖 Docs
+## Docs
 
 Notes in Japanese: [docs/index.md](docs/index.md) (ready for GitHub Pages, not published yet).
 
-## 🔗 Related
+## Related
 
 [sara-notation](https://github.com/sara-panna/sara-notation) · [sara-lang](https://github.com/sara-panna/sara-lang) · [cotta](https://github.com/sara-panna/cotta)
