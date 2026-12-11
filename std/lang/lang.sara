@@ -17,9 +17,10 @@
    - Utterance P M S の代わりに、発話 表 韻 形 意。表記(仕様では SurfaceUnit* で決め打ち)も型引数にそろえ、
      raw: Str の代わりに 素材 を持つ。
 
-   cotta の stage0 で確かめたこと(2026-12-11): 和の型(素材、Step、GlossKind、SurfaceUnit、AlignKind)は読めて、
-   構成子で作って枝で分けられる。束の別名(SpanItem、LangTag、発話、Alignment、Parallel のように
-   := の右が ( … ) のもの)は、stage0 の構文解析がまだ読めない。 *)
+   cotta の stage0 で確かめたこと(2026-12-11): ファイル全体が読めて、和の型は構成子で作って枝で分けられる。
+   束の別名(SpanItem、LangTag、発話、Alignment、Parallel)は、名前が中身の束と同じ型になる
+   (cotta の claude/sara-lang-decisions ブランチで読めるようにした)。stage0 では、値の中に欄の名前を書くことと、
+   欄の名前で取り出すこと(x.value)はまだできず、番号(x.2)で取り出す。 *)
 
 (* ---- 底 ---- *)
 
