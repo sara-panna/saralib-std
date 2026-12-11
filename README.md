@@ -13,6 +13,16 @@
 | `core/` | the definition and checking of Core, the small language sara is lowered to |
 | `eval/` | the evaluator for Core |
 
+## Use
+
+Files directly under `std/` are always there; anything else is pulled in with `use` at the top of a file (`use std.lang;`).
+cotta finds this repository through the `SARALIB` environment variable:
+
+```bash
+export SARALIB=path/to/saralib-std
+path/to/cotta/_build/default/stage0/isara.exe prog.sara
+```
+
 ## Two kinds of arrows
 
 ```mermaid

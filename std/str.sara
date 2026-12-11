@@ -1,0 +1,7 @@
+(* std の文字列。いまは区間の型だけ。
+
+   Str を読む操作のうち、Str の決まり(正しい UTF-8)を壊しうるもの(concat、lenBytes、sliceSpan?、unconsScalar?)は
+   Core が持ち、sara で書けるもの(join、graphemes など)はここに書く(2026-12-11 に決めた線)。 *)
+
+(* 区間: UTF-8 のバイトの半開区間 [start, end)(sara-lang の types-and-stdlib.md のとおり) *)
+type Span := ( start: Int | end: Int );
