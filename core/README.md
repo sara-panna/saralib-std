@@ -16,6 +16,16 @@ sara2core の最初の段、字句です。`lex? : Str => u'Token* +| d'LexErr`�
 - cotta の stage0 の字句と、テストのプログラム 139 個で同じ字句になります。まだ読まないもの(f"…"、core の印、小数など)は、ファイルの先頭に書いてあります。
 - テストは `core/tests/lex.sara` です。
 
+## syntax.sara、parse.sara、write.sara
+
+sara2core の 2 段目、構文です。`parse? ctors : Token* => u'(Decl Span)* +| d'ParseErr`(`use core.parse;`)。
+
+- 木の形(`syntax.sara`)は、仕様の lexical-and-ir.md の `Expr Ann` と `Decl Ann` に合わせ、注釈はいまは区間です。仕様の木にない、cotta が読む形(パイプ、演算子、受ける段、else のある分岐など)は名前を足してあります。仕様の木は「そろえる」段が作るもので、この形と仕様の関係は、まだ決まっていません。
+- 読む順は cotta の stage0 の構文と同じです。シグネチャと type の右辺は、型の書き方の木(`TypeExpr`)にします。
+- `ctors` は、ファイルの外で宣言された構成子の名前です(枝の `Down(ParseErr(p))` の中を見分けるため)。
+- `write.sara` は木を sara の字に書き戻します。cotta のテストのプログラムと saralib-std の check.sara、core_eval.sara の 56 個で、元と書き戻したものが cotta で同じ Core になりました(2026-12-11)。読めないのは f"…" と core の印のあるものです。
+- テストは `core/tests/parse.sara` です。
+
 ## types.sara
 
 Core の形(`Core`、`Arm`、`Fallback`、`Prim`、`Test`、`GArm`、`Def`、`Group`)です。cotta の `stage0/core.ml` の core と同じです。

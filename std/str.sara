@@ -1,4 +1,4 @@
-(* std の文字列。いまは区間の型だけ。
+(* std の文字列。
 
    Str を読む操作のうち、Str の決まり(正しい UTF-8)を壊しうるもの(concat、lenBytes、sliceSpan?、unconsScalar?)は
    Core が持ち、sara で書けるもの(join、graphemes など)はここに書く(2026-12-11 に決めた線)。 *)
@@ -17,3 +17,22 @@ digit? := _ -> c |-> (c | '0' | '9') -> eachLane codePoint -> (x | lo | hi) |-> 
   (hi < x)? -> c -> 下 ;
   else -> c -> 上
 };
+
+(* 区切り sep をはさんでつなぐ *)
+join : Str => Str* => Str;
+join sep := _ -> (:)? -> {
+  Up(h | t) |-> (h | t -> map (fn [ s |-> <sep, s> -> concat ])) -> (:) -> concat ;
+  Down |-> ""
+};
+
+(* 0 から 9 の数の字 *)
+digitStr : Int => Str;
+digitStr := _ -> d |-> 48 + d -> fromCodePoint? -> { Up(c) |-> c -> toStr ; Down |-> "?" };
+
+(* 0 以上の数の、10 進の字。acc はもう書いた下の桁 *)
+natStr : Str* => Int => Str;
+rec natStr acc := _ -> n |-> (n mod 10 -> digitStr | acc) -> (:) -> acc2 |-> { (n < 10)? -> acc2 -> concat ; else -> n / 10 -> natStr acc2 };
+
+(* 整数を 10 進の字にする(仕様の show が型を見て選べるようになるまでの、Int 専用の名前) *)
+showInt : Int => Str;
+showInt := _ -> n |-> { (n < 0)? -> <"-", 0 - n -> natStr <>> -> concat ; else -> n -> natStr <> };

@@ -1,0 +1,58 @@
+(* sara2core の 1 段目の出力: 構文の木。use core.syntax; で読む。core.parse が作る。
+
+   形は sara-lang の lexical-and-ir.md の「意味の木」(Expr Ann、Decl Ann)に合わせた。注釈 Ann は、いまは区間(Span)だけ。
+   仕様の木にない形で、cotta の stage0 が読むもの(パイプ、演算子、受ける段など)は、名前を足してある(下の「仕様にないもの」)。
+   仕様の木は「そろえる」段が CST から作るものなので、仕様の側でこの形がどうなるかは、まだ決まっていない。 *)
+
+use core.lex;
+
+type Lit := LInt Int +| LStr Str +| LChar Char;
+
+type Expr Ann := ( ann: Ann | node: Node Ann );
+
+type Node Ann :=
+    EHole
+  +| EUnit
+  +| ELit Lit
+  +| EVar Str
+  +| EDotIdent Str                                   (* .Red(期待される型で決める構成子) *)
+  +| EProj ( idx: Int | target: Expr Ann )           (* e.1、① *)
+  +| EApp ( func: Expr Ann | arg: Expr Ann )         (* f a *)
+  +| ETuple (Expr Ann)*                              (* ( a | b ) *)
+  +| EList (Expr Ann)*                               (* < a, b > *)
+  +| EBox (Expr Ann)                                 (* [ 本体 ] *)
+  +| ESensorCond (Expr Ann)                          (* ( 条件 )? *)
+  +| EBranchGuard ( guards: ( cond: Expr Ann | body: Expr Ann )* | fallback: Expr Ann )
+  (* ---- 仕様にないもの ---- *)
+  +| EQual ( typeName: Str | name: Str )             (* 色.Red(型を書いた構成子) *)
+  +| EConsFn +| EConsTest                            (* (:) と (:)? *)
+  +| EOp ( op: Str | lhs: Expr Ann | rhs: Expr Ann ) (* + - * / mod ++ = < >。> は書いたまま *)
+  +| EPipe ( lhs: Expr Ann | rhs: Expr Ann )         (* a -> f *)
+  +| ETry ( lhs: Expr Ann | rhs: Expr Ann )          (* a ->? f(仕様の EPipeRail) *)
+  +| ERecv ( names: Str* | body: Expr Ann )          (* (h | t) |-> 本体、x |-> 本体、() |-> 本体 *)
+  +| EFnBox (Expr Ann)                               (* fn [ 本体 ]。本体の _ が入力 *)
+  +| EBranch ( arms: ( pat: Pat | body: Expr Ann )* | fallback: Opt (Expr Ann) );   (* 仕様の EBranchSum に else を足したもの *)
+
+(* 枝のパターン。名前は書いたまま(色.Red、u'X も)。中身は、なし / 受ける名前 / 入れ子のパターン *)
+type Pat := Pat ( name: Str | memo: Str | inner: PatInner );
+type PatInner := PNone +| PNames Str* +| PSub Pat;
+
+(* 型の書き方の木 *)
+type TypeExpr :=
+    TyName ( name: Str | args: TypeExpr* )            (* Int、Opt Int、Expr Ann *)
+  +| TyList TypeExpr                                  (* T* *)
+  +| TyTuple ( label: Str | ty: TypeExpr )*           (* ( a: Int | Str )。ラベルのない成分は ""。() は空 *)
+  +| TyFun ( from: TypeExpr | to: TypeExpr )          (* A => B *)
+  +| TyData ( from: TypeExpr | to: TypeExpr )         (* シグネチャの一番右の [ A => B ] *)
+  +| TySum ( name: Str | payload: TypeExpr )*         (* u'A +| d'B(name は "u'" と "d'")と、type の C1 T +| C2。中身がなければ () *)
+  +| TyLane ( lane: Str | ty: TypeExpr );             (* 和の外に 1 つだけ書いた u'A(lane は "u'" か "d'") *)
+
+type Decl Ann :=
+    DUse Str*                                        (* use a.b; *)
+  +| DSig ( name: Str | ty: TypeExpr )
+  +| DDef ( name: Str | isRec: Truth | params: Str* | body: Expr Ann )
+  +| DRecGroup Str*                                  (* rec a : 型 and b : 型; の仲間(rec a : 型; なら 1 人)。仲間の DSig の前に置く *)
+  +| DType ( name: Str | params: Str* | body: TypeExpr );
+
+(* 読めなかったところ: 文面と、ソースのバイトの位置 *)
+type ParseErr := ParseErr (Str | Int);
