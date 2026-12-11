@@ -119,10 +119,10 @@ two := _ -> (:)? -> {
 
 primName : Prim => Str;
 primName := _ -> { Add |-> "add" ; Sub |-> "sub" ; Mul |-> "mul" ; Div |-> "div" ; Mod |-> "mod" ; Cons |-> "cons"
-                    ; Concat |-> "concat" ; CodePoint |-> "codePoint" ; LenBytes |-> "lenBytes" };
+                    ; Concat |-> "concat" ; CodePoint |-> "codePoint" ; LenBytes |-> "lenBytes" ; ToStr |-> "toStr" };
 
 testName : Test => Str;
-testName := _ -> { Eq |-> "eq" ; Lt |-> "lt" ; Uncons |-> "uncons" ; UnconsScalar |-> "unconsScalar" ; SliceSpan |-> "sliceSpan" };
+testName := _ -> { Eq |-> "eq" ; Lt |-> "lt" ; Uncons |-> "uncons" ; UnconsScalar |-> "unconsScalar" ; SliceSpan |-> "sliceSpan" ; FromCodePoint |-> "fromCodePoint" };
 
 (* ---- 演算 ---- *)
 
@@ -225,6 +225,10 @@ concatValue? := _ -> { VList(xs) |-> xs -> strsOf? ->? joined ; else |-> "concat
 codePointOf? : Value => u'Value +| d'Fault;
 codePointOf? := _ -> { VChar(c) |-> c -> Value.VInt -> inU ; else |-> "codePoint" -> Fault.BadArgs -> fault };
 
+toStrOf? : Value => u'Value +| d'Fault;
+toStrOf? := _ -> { VChar(c) |-> c -> fromCodePoint? -> { Up(ch) |-> ch -> toStr -> Value.VStr -> inU ; Down |-> "toStr" -> Fault.BadArgs -> fault } ;
+                   else |-> "toStr" -> Fault.BadArgs -> fault };
+
 lenBytesOf? : Value => u'Value +| d'Fault;
 lenBytesOf? := _ -> { VStr(s) |-> s -> lenBytes -> Value.VInt -> inU ; else |-> "lenBytes" -> Fault.BadArgs -> fault };
 
@@ -234,6 +238,7 @@ prim? op := _ -> vs |-> op -> {
   Concat |-> vs -> one -> { Up(v) |-> v -> concatValue? ; Down |-> op -> primName -> Fault.BadArgs -> fault } ;
   CodePoint |-> vs -> one -> { Up(v) |-> v -> codePointOf? ; Down |-> op -> primName -> Fault.BadArgs -> fault } ;
   LenBytes |-> vs -> one -> { Up(v) |-> v -> lenBytesOf? ; Down |-> op -> primName -> Fault.BadArgs -> fault } ;
+  ToStr |-> vs -> one -> { Up(v) |-> v -> toStrOf? ; Down |-> op -> primName -> Fault.BadArgs -> fault } ;
   else |-> vs -> two -> { Up(p) |-> p -> ints? op ; Down |-> op -> primName -> Fault.BadArgs -> fault }
 };
 
@@ -350,13 +355,21 @@ sliceOf? := _ -> (x | y) |-> x -> {
   else |-> () -> Test.SliceSpan -> badTest
 };
 
+(* 番号の Char。サロゲートと範囲の外は、成り立たない *)
+charOf? : Value => u'Hit +| d'Fault;
+charOf? := _ -> {
+  VInt(n) |-> n -> fromCodePoint? -> { Up(c) |-> c -> codePoint -> Value.VChar -> Hit.Holds -> inU ; Down |-> () -> Hit.Fails -> inU } ;
+  else |-> () -> Test.FromCodePoint -> badTest
+};
+
 test? : Test => Value* => u'Hit +| d'Fault;
 test? t := _ -> vs |-> t -> {
   Eq |-> vs -> two -> { Up(x | y) |-> y -> equal? x ->? holdsIf ; Down |-> t -> badTest } ;
   Lt |-> vs -> two -> { Up(p) |-> p -> less? ; Down |-> t -> badTest } ;
   Uncons |-> vs -> unconsList? ;
   UnconsScalar |-> vs -> one -> { Up(v) |-> v -> scalarOf? ; Down |-> t -> badTest } ;
-  SliceSpan |-> vs -> two -> { Up(p) |-> p -> sliceOf? ; Down |-> t -> badTest }
+  SliceSpan |-> vs -> two -> { Up(p) |-> p -> sliceOf? ; Down |-> t -> badTest } ;
+  FromCodePoint |-> vs -> one -> { Up(v) |-> v -> charOf? ; Down |-> t -> badTest }
 };
 
 (* ---- 本体 ---- *)

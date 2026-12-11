@@ -549,12 +549,13 @@ two := _ -> (:)? -> {
 isArith : Prim => Truth;
 isArith := _ -> { Cons |-> () -> Truth.No ; else |-> () -> Truth.Yes };
 
-(* 引数が 1 つの演算: (引数の型 | 結果の型)。concat : Str* => Str、codePoint : Char => Int、lenBytes : Str => Int *)
+(* 引数が 1 つの演算: (引数の型 | 結果の型)。concat : Str* => Str、codePoint : Char => Int、lenBytes : Str => Int、toStr : Char => Str *)
 unaryOf : Prim => u'(Ty | Ty) +| d'();
 unaryOf := _ -> {
   Concat |-> (strTy -> Ty.TList | strTy) -> inU ;
   CodePoint |-> (charTy | intTy) -> inU ;
   LenBytes |-> (strTy | intTy) -> inU ;
+  ToStr |-> (charTy | strTy) -> inU ;
   else |-> () -> inD
 };
 
@@ -750,7 +751,7 @@ guardArms sc i p := _ -> (:)? -> {
 };
 
 (* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り)、
-   UnconsScalar は (先頭の Char | 残りの Str)、SliceSpan は切り出した Str *)
+   UnconsScalar は (先頭の Char | 残りの Str)、SliceSpan は切り出した Str、FromCodePoint は Char *)
 bindOf sc t q := _ -> args |-> t -> {
   Uncons |-> args -> one -> {
     Up(xs) |-> q -> varAt 0 -> el |-> (<el, el -> Ty.TList> -> Ty.TTup | xs -> check sc (el -> Ty.TList) (q -> childAt 1)) ;
@@ -758,6 +759,10 @@ bindOf sc t q := _ -> args |-> t -> {
   } ;
   UnconsScalar |-> args -> one -> {
     Up(s) |-> (<charTy, strTy> -> Ty.TTup | s -> check sc strTy (q -> childAt 1)) ;
+    Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
+  } ;
+  FromCodePoint |-> args -> one -> {
+    Up(n) |-> (charTy | n -> check sc intTy (q -> childAt 1)) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
   SliceSpan |-> args -> two -> {
