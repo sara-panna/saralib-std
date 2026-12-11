@@ -26,30 +26,9 @@
      ふつうの並び(d'ParseErr +| d'EvalErr のような名前だけの型)では、同じ結果になる。
    - 束のラベルは持たない(型が合うかには使わないため)。 *)
 
-(* ---- Core の形(cotta の stage0/core.ml の core と同じ) ---- *)
+use core.types;
 
-type Core := CVar Str +| CLet (Str | Core | Core) +| CApp (Core | Core)
-           +| CTuple Core* +| CList Core* +| CInject (Int | Int | Core)
-           +| CSwitch (Core | Arm* | Fallback) +| CProj (Int | Core)
-           +| COpen (Str* | Core | Core) +| CLam (Str | Core)
-           +| CInt Int +| CStr Str +| CPrim (Prim | Core*) +| CGuard (GArm* | Core);
-
-(* Switch の枝: 和の番号、タグ、中身を受ける名前、本体 *)
-type Arm := Arm (Int | Int | Str | Core);
-
-(* Switch の else。ないときは、合う枝がなければ止まる *)
-type Fallback := Stop +| Fall (Str | Core);
-
-type Prim := Add +| Sub +| Mul +| Div +| Mod +| Cons;
-
-(* Guard の腕: テスト、その引数、成り立ったときに受け取るものの名前、本体。
-   腕は並列で、順番はない *)
-type Test := Eq +| Lt +| Uncons;
-type GArm := GArm (Test | Core* | Str | Core);
-
-(* プログラムは、定義の組の列。Rec の組の定義は、たがいに(自分も)名前で呼べる *)
-type Def := Def (Str | Core);
-type Group := Plain Def* +| Rec Def*;
+(* Core の形は core/types.sara *)
 
 (* ---- 型 ---- *)
 
