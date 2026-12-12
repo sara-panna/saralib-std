@@ -221,7 +221,7 @@ charLit? := _ -> s |-> s -> unconsScalar? -> {
   Up(c | rest) |-> c -> codePoint -> k |-> {
     (k = 39)? -> noChar -> inD ;
     (k = 10)? -> noChar -> inD ;
-    (k = 92)? -> rest -> escape? -> { Up(p) |-> p -> closeChar? ; Down(m) |-> m -> inD } ;
+    (k = 92)? -> rest -> escape? ->? closeChar? ;
     else -> (rest -> between s | rest) -> closeChar?
   }
 };

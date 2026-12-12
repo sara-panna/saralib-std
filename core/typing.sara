@@ -194,7 +194,7 @@ and fields? : TyCx => (Str | TypeExpr)* => u'Ty +| d'Str;
 
 tyOf? cx := _ -> {
   TyName(n | args) |-> args -> tysOf? cx ->? named? cx n ;
-  TyList(a) |-> a -> tyOf? cx -> { Up(t) |-> t -> Ty.TList -> inU ; Down(m) |-> m -> inD } ;
+  TyList(a) |-> a -> tyOf? cx ->? Ty.TList ;
   TyTuple(fs) |-> fs -> fields? cx ;
   TyFun(a | b) |-> a -> tyOf? cx -> { Up(ta) |-> b -> tyOf? cx -> { Up(tb) |-> (ta | tb) -> Ty.TFun -> inU ; Down(m) |-> m -> inD } ; Down(m) |-> m -> inD } ;
   TyData(a | b) |-> a -> tyOf? cx -> { Up(ta) |-> b -> tyOf? cx -> { Up(tb) |-> (ta | tb) -> Ty.TFun -> inU ; Down(m) |-> m -> inD } ; Down(m) |-> m -> inD } ;
@@ -253,7 +253,7 @@ fieldTy := _ -> (l | te) |-> te;
 (* 束。ラベルは型には持たない。ラベルのない 1 つだけの成分は、括弧で包んだだけ *)
 fields? cx := _ -> fs |-> fs -> (:)? -> {
   Up(f | rest) |-> rest -> (:)? -> {
-    Up(g | more) |-> fs -> map fieldTy -> tysOf? cx -> { Up(ts) |-> ts -> Ty.TTup -> inU ; Down(m) |-> m -> inD } ;
+    Up(g | more) |-> fs -> map fieldTy -> tysOf? cx ->? Ty.TTup ;
     Down |-> f -> (l | te) |-> { (l = "")? -> te -> tyOf? cx ; else -> te -> tyOf? cx -> { Up(t) |-> <t> -> Ty.TTup -> inU ; Down(m) |-> m -> inD } }
   } ;
   Down |-> unitTy -> inU
@@ -1044,15 +1044,15 @@ plainStage? env want tx q s := _ -> st |-> s -> posOf -> at |-> s -> stageOk? en
     No |-> s -> ctorRef env -> r |-> r -> {
       NotCtor |-> st -> infer? (env -> noInput) (q -> childAt 1) s -> {
         Up(tf | s2) |-> tf -> prune s2 -> {
-          TFun(pa | res) |-> s2 -> fitAt? at pa tx -> { Up(s3) |-> s3 -> settle? at want res ; Down(m) |-> m -> inD } ;
-          TVar(v) |-> q -> varAt 0 -> res |-> s2 -> sameAt? at tf ((tx | res) -> Ty.TFun) -> { Up(s3) |-> s3 -> settle? at want res ; Down(m) |-> m -> inD } ;
+          TFun(pa | res) |-> s2 -> fitAt? at pa tx ->? settle? at want res ;
+          TVar(v) |-> q -> varAt 0 -> res |-> s2 -> sameAt? at tf ((tx | res) -> Ty.TFun) ->? settle? at want res ;
           else |-> f"流れてくる値を受けるのは関数です({tf -> showTy s2} は関数ではありません)" -> errAt at
         } ;
         Down(m) |-> m -> inD
       } ;
       else |-> env -> ctorBy? r (want -> wantSum st) at -> {
         Up(c) |-> st -> noteCtor at c -> sc |-> c -> ctorFun 0 q -> prune sc -> {
-          TFun(pa | res) |-> sc -> fitAt? at pa tx -> { Up(s3) |-> s3 -> settle? at want res ; Down(m) |-> m -> inD } ;
+          TFun(pa | res) |-> sc -> fitAt? at pa tx ->? settle? at want res ;
           else |-> "構成子の型が読めません" -> errAt at
         } ;
         Down(m) |-> m -> inD
@@ -1114,7 +1114,7 @@ tyBranch? env want tx q at as fb := _ -> st |-> tx -> prune st -> {
       Up(sn2 | m2) |-> f"枝の名前が、2 つ以上の型({sn} / {sn2})に当てはまります。型を明示するか、シグネチャで引数の型を書きます" -> errAt at ;
       Down |-> env -> someCtorOf sn -> {
         Up(c) |-> c -> ctorFun (0 - 9) q -> prune st -> {
-          TFun(pay | res) |-> st -> sameAt? at tx res -> { Up(s2) |-> s2 -> tyBranch? env want tx q at as fb ; Down(m) |-> m -> inD } ;
+          TFun(pay | res) |-> st -> sameAt? at tx res ->? tyBranch? env want tx q at as fb ;
           else |-> "構成子の型が読めません" -> errAt at
         } ;
         Down |-> "構成子の型が読めません" -> errAt at

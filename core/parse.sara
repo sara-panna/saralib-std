@@ -184,16 +184,16 @@ and pattern? : Cx => St => u'(Pat | St) +| d'ParseErr
 and patRest? : Cx => Str => St => u'(Pat | St) +| d'ParseErr
 and patNames? : Str* => St => u'(Str* | St) +| d'ParseErr;
 
-pipeline? cx := _ -> comparison? cx -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD };
+pipeline? cx := _ -> comparison? cx ->? stages? cx;
 
 stages? cx := _ -> (h | st) |-> st -> symAt 0 "->?" -> {
   Yes |-> st -> adv -> comparison? cx -> {
-    Up(s | st2) |-> (h | s) -> Node.ETry -> done (h -> startOf) st2 -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD } ;
+    Up(s | st2) |-> (h | s) -> Node.ETry -> done (h -> startOf) st2 ->? stages? cx ;
     Down(m) |-> m -> inD
   } ;
   No |-> st -> symAt 0 "->" -> {
     Yes |-> st -> adv -> stage? cx -> {
-      Up(s | st2) |-> (h | s) -> Node.EPipe -> done (h -> startOf) st2 -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD } ;
+      Up(s | st2) |-> (h | s) -> Node.EPipe -> done (h -> startOf) st2 ->? stages? cx ;
       Down(m) |-> m -> inD
     } ;
     No |-> (h | st) -> inU
@@ -228,12 +228,12 @@ concatenation? cx := _ -> additive? cx -> {
   Down(m) |-> m -> inD
 };
 
-additive? cx := _ -> term? cx -> { Up(p) |-> p -> addMore? cx ; Down(m) |-> m -> inD };
+additive? cx := _ -> term? cx ->? addMore? cx;
 
 addMore? cx := _ -> (a | st) |-> st -> peek -> {
   TSym(s) |-> <s -> isStr "+", s -> isStr "-"> -> anyOf -> {
     Yes |-> st -> adv -> term? cx -> {
-      Up(b | st2) |-> st2 -> op s (a | b) -> { Up(p) |-> p -> addMore? cx ; Down(m) |-> m -> inD } ;
+      Up(b | st2) |-> st2 -> op s (a | b) ->? addMore? cx ;
       Down(m) |-> m -> inD
     } ;
     No |-> (a | st) -> inU
@@ -241,19 +241,19 @@ addMore? cx := _ -> (a | st) |-> st -> peek -> {
   else |-> (a | st) -> inU
 };
 
-term? cx := _ -> application? cx -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD };
+term? cx := _ -> application? cx ->? termMore? cx;
 
 termMore? cx := _ -> (a | st) |-> st -> peek -> {
   TSym(s) |-> <s -> isStr "*", s -> isStr "/"> -> anyOf -> {
     Yes |-> st -> adv -> application? cx -> {
-      Up(b | st2) |-> st2 -> op s (a | b) -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD } ;
+      Up(b | st2) |-> st2 -> op s (a | b) ->? termMore? cx ;
       Down(m) |-> m -> inD
     } ;
     No |-> (a | st) -> inU
   } ;
   TName(x) |-> x -> isStr "mod" -> {
     Yes |-> st -> adv -> application? cx -> {
-      Up(b | st2) |-> st2 -> op "mod" (a | b) -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD } ;
+      Up(b | st2) |-> st2 -> op "mod" (a | b) ->? termMore? cx ;
       Down(m) |-> m -> inD
     } ;
     No |-> (a | st) -> inU
@@ -261,13 +261,13 @@ termMore? cx := _ -> (a | st) |-> st -> peek -> {
   else |-> (a | st) -> inU
 };
 
-application? cx := _ -> atom? cx -> { Up(p) |-> p -> appMore? cx ; Down(m) |-> m -> inD };
+application? cx := _ -> atom? cx ->? appMore? cx;
 
 appMore? cx := _ -> (f | st) |-> <st -> nameAt 0 "fn", st -> symAt 1 "["> -> allOf -> {
   Yes |-> st -> fail? "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ])" ;
   No |-> st -> startsAtom -> {
     Yes |-> st -> atom? cx -> {
-      Up(a | st2) |-> (f | a) -> Node.EApp -> done (f -> startOf) st2 -> { Up(p) |-> p -> appMore? cx ; Down(m) |-> m -> inD } ;
+      Up(a | st2) |-> (f | a) -> Node.EApp -> done (f -> startOf) st2 ->? appMore? cx ;
       Down(m) |-> m -> inD
     } ;
     No |-> (f | st) -> inU
@@ -391,7 +391,7 @@ box? cx input := _ -> st |-> st -> here -> a |-> input -> { Yes |-> st -> adv ; 
   Down(m) |-> m -> inD
 };
 
-guard? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" -> { Up(st2) |-> st2 -> clauses? (cx -> outList) a <> ; Down(m) |-> m -> inD };
+guard? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" ->? clauses? (cx -> outList) a <>;
 
 clauses? cx a acc := _ -> st |-> st -> nameAt 0 "else" -> {
   Yes |-> st -> adv -> expect? "->" -> {
@@ -410,7 +410,7 @@ clauses? cx a acc := _ -> st |-> st -> nameAt 0 "else" -> {
         Up(st3) |-> st3 -> pipeline? cx -> {
           Up(b | st4) |-> st4 -> symAt 0 "}" -> {
             Yes |-> st4 -> fail? "ガードの最後には else -> 式 が必要です" ;
-            No |-> st4 -> expect? ";" -> { Up(st5) |-> st5 -> clauses? cx a (((t | b) | acc) -> (:)) ; Down(m) |-> m -> inD }
+            No |-> st4 -> expect? ";" ->? clauses? cx a (((t | b) | acc) -> (:))
           } ;
           Down(m) |-> m -> inD
         } ;
@@ -448,7 +448,7 @@ recvList? acc := _ -> name? -> {
   Down(m) |-> m -> inD
 };
 
-branch? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" -> { Up(st2) |-> st2 -> arms? cx a <> ; Down(m) |-> m -> inD };
+branch? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" ->? arms? cx a <>;
 
 arms? cx a acc := _ -> st |-> st -> nameAt 0 "else" -> {
   Yes |-> st -> adv -> expect? "|->" -> {
@@ -763,7 +763,7 @@ items? : Cx => (Decl Span)* => St => u'(Decl Span)* +| d'ParseErr;
 rec items? cx acc := _ -> st |-> st -> peek -> isSym "" -> {
   Yes |-> acc -> reverse -> inU ;
   No |-> st -> item? cx -> {
-    Up(ds | st2) |-> st2 -> expect? ";" -> { Up(st3) |-> st3 -> items? cx (ds -> revOnto acc) ; Down(m) |-> m -> inD } ;
+    Up(ds | st2) |-> st2 -> expect? ";" ->? items? cx (ds -> revOnto acc) ;
     Down(m) |-> m -> inD
   }
 };
