@@ -12,7 +12,15 @@ type Ty := TVar Int* +| TGen Str +| TCon (Str | Ty*) +| TList Ty +| TFun (Ty | T
 
 (* 当てはめの表: 決まった型変数と、その型 *)
 type Bind := Bind (Int* | Ty);
-type Subst := Subst Bind*;
+
+(* 型の検査が決めたこと。core/typing.sara が当てはめの表と一緒に持ち歩いて残し、Core への展開(core/lower.sara)が読む。
+   仕様の TypedAnn の resolved にあたる。場所は、式の区間の始まり(ソースのバイトの位置) *)
+type Note := CtorAt (Int | Int | Int)        (* 構成子を書いた場所、和の番号、タグ *)
+           +| ArmAt (Int | (Int | Int)*)     (* 枝の本体の場所と、パターンでたどった構成子(和の番号とタグ)の並び *)
+           +| LanesAt (Int | Int);           (* eachLane の段の場所と、束の成分の数 *)
+
+(* 当てはめの表と、決めたこと *)
+type Subst := Subst (Bind* | Note*);
 
 (* 見つからない。失敗ではない *)
 type Missing := Missing;
@@ -79,7 +87,7 @@ rec boundTo n := _ -> (:)? -> {
 (* 決まった型変数をたどって、いちばん先の型にする *)
 prune : Subst => Ty => Ty;
 rec prune st := _ -> t |-> t -> {
-  TVar(n) |-> st -> { Subst(bs) |-> bs -> boundTo n -> { Up(u) |-> u -> prune st ; Down |-> t } } ;
+  TVar(n) |-> st -> { Subst(bs | ns) |-> bs -> boundTo n -> { Up(u) |-> u -> prune st ; Down |-> t } } ;
   else |-> t
 };
 
@@ -87,7 +95,14 @@ consTo : A* => A => A*;
 consTo xs := _ -> (_ | xs) -> (:);
 
 bindVar : Int* => Ty => Subst => Subst;
-bindVar n t := _ -> { Subst(bs) |-> (n | t) -> Bind.Bind -> consTo bs -> Subst.Subst };
+bindVar n t := _ -> { Subst(bs | ns) |-> ((n | t) -> Bind.Bind -> consTo bs | ns) -> Subst.Subst };
+
+(* 決めたことを 1 つ残す *)
+noted : Note => Subst => Subst;
+noted nt := _ -> { Subst(bs | ns) |-> (bs | nt -> consTo ns) -> Subst.Subst };
+
+notesOf : Subst => Note*;
+notesOf := _ -> { Subst(bs | ns) |-> ns };
 
 isVar : Subst => Ty => Truth;
 isVar st := _ -> prune st -> { TVar(n) |-> () -> Truth.Yes ; else |-> () -> Truth.No };

@@ -36,6 +36,9 @@ seenSums := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> ts };
 seenGroups : Seen => (Str* | Str*)*;
 seenGroups := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> gs };
 
+(* TODO: 下の defined から addSum までは、Seen の 7 つの成分のうち 1 つだけを変えるために、毎回 7 つ全部を
+   ばらして組み直している(上の seenCtors などの取り出しも同じ)。1 つの成分だけを取り出す・差し替えるための
+   シンタックスシュガーを考える。仕様(sara-lang)で決めてから、字句と構文に足す *)
 defined : Str* => Seen => Seen;
 defined xs := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (xs -> appendTo sc | wt | pr | cs | ns | ts | gs) -> Seen.Seen };
 withGroups : (Str* | Str*)* => Seen => Seen;
@@ -96,6 +99,13 @@ useOk? s locals at := _ -> x |-> <x -> isStrT "_", locals -> member x, s -> seen
 rec patNames : Pat => Str*;
 rec patNames := _ -> { Pat(n | m | inner) |-> inner -> { PNone |-> <> ; PNames(xs) |-> xs ; PSub(p) |-> p -> patNames } };
 
+(* uncons ( fn [ … ] | fn [ … ] ) の形の段か(uncons などを定義していなければ) *)
+askCall : Seen => Str* => Expr Span => Expr Span => Truth;
+askCall s ls a := _ -> (sp | n) |-> n -> {
+  EVar(x) |-> <x -> isAskName, <ls -> member x, s -> seenScope -> member x> -> anyOf -> notT, a -> twoBoxes> -> allOf ;
+  else |-> no
+};
+
 (* 式の中の名前を確かめる *)
 rec walk? : Seen => Str* => Expr Span => u'() +| d'SyntaxErr
 and walkAll? : Seen => Str* => (Expr Span)* => u'() +| d'SyntaxErr
@@ -105,7 +115,7 @@ and walkGuards? : Seen => Str* => (Expr Span | Expr Span)* => u'() +| d'SyntaxEr
 walk? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
   EVar(x) |-> x -> useOk? s ls at ;
   EProj(i | t) |-> t -> walk? s ls ;
-  EApp(f | a) |-> <f, a> -> walkAll? s ls ;
+  EApp(f | a) |-> f -> askCall s ls a -> { Yes |-> a -> walk? s ls ; No |-> <f, a> -> walkAll? s ls } ;
   ETuple(xs) |-> xs -> walkAll? s ls ;
   EList(xs) |-> xs -> walkAll? s ls ;
   EInterpol(xs) |-> xs -> walkAll? s ls ;
