@@ -1,0 +1,29 @@
+(* 出力: main = <"ok", "f はまだ定義されていません", "f はまだ定義されていません", "x は定義済みです", "「上」は標準の構成子の名前です(名前には使えません)", "b の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)", "a は rec の組の仲間です。組の外からは、組の全員を定義するまで使えません", "ok", "X は定義済みの構成子です"> *)
+(* core.tidy: そろえる段。名前の規則だけを、型を見ずに確かめる(std なし、標準の先頭 preludeSrc だけ) *)
+use core.parse;
+use core.tidy;
+use core.typing;
+
+ks : Str*;
+ks := <"Up", "Down", "Red", "Green">;
+
+td : Str => Str;
+td := _ -> src |-> <preludeSrc, src> -> join "\n" -> lex? -> {
+  Up(ts) |-> ts -> parse? ks -> {
+    Up(ds) |-> ds -> tidy? -> { Up(d2) |-> "ok" ; Down(SyntaxErr(m | i)) |-> m } ;
+    Down(ParseErr(m | i)) |-> m
+  } ;
+  Down(LexErr(m | i)) |-> m
+};
+
+main := <
+  "f : Int => Int;\nf := _ -> x |-> x + 1;\nmain := 3 -> f;",
+  "main := 3 -> f;\nf : Int => Int;\nf := _ -> x |-> x + 1;",
+  "f : Int => Int;\nf := _ -> x |-> x -> f;\nmain := 1;",
+  "x := 1;\nx := 2;\nmain := x;",
+  "main := 1 -> 上 |-> 上;",
+  "rec a : Int => Int\nand b : Int => Int;\na := _ -> b;\nmain := 1;",
+  "rec a : Int => Int\nand b : Int => Int;\na := _ -> b;\nx := 3 -> a;\nb := _ -> a;\nmain := x;",
+  "type A := X +| Y;\ntype B := X +| Z;\nmain := 1;",
+  "type A := X +| X;\nmain := 1;"
+> -> map td;

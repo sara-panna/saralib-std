@@ -1,0 +1,773 @@
+(* sara2core の 1 段目: 構文。字句の並び(core.lex)から、構文の木(core.syntax)を作る。use core.parse; で読む。
+
+   parse? ctors : Token* => u'(Decl Span)* +| d'ParseErr。ctors は、ファイルの外(標準やさらり)で宣言された構成子の名前。
+   枝の Down(ParseErr(p)) の中が「入れ子のパターン」か「受ける名前」かを見分けるのに使う(ファイルの中の type の構成子は自分で集める)。
+
+   cotta の stage0 の構文(front.ml の pipeline から program まで)と同じ順に読む。違うところ:
+   - 比較の < とリストの始まりの < は、字句の次の字句が空白をはさむか(Spaced / Tight)で見分ける。
+   - 色.Red は、色が和の名前かを調べずに、型を書いた構成子として読む(x.value の欄の取り出しは、まだ読まない)。
+   - 分岐 { 名前 … } とガード { (条件)? … } は、{ の次が名前か(else -> はガード)で見分ける。
+   - シグネチャと type の右辺を、型の書き方の木(TypeExpr)として読む。cotta は名前の並びだけを見る。 *)
+
+use core.lex;
+use core.syntax;
+
+(* 読んでいる場所: (最後に読んだ字句の終わりのバイト位置 | 残りの字句) *)
+type St := ( last: Int | rest: Token* );
+
+(* ---- 字句を見る ---- *)
+
+tokOf : Token => Tok;
+tokOf := _ -> { Token(t | sp | g) |-> t };
+
+spanOf : Token => Span;
+spanOf := _ -> { Token(t | sp | g) |-> sp };
+
+gapOf : Token => Gap;
+gapOf := _ -> { Token(t | sp | g) |-> g };
+
+eof := "" -> Tok.TSym;
+
+(* k 番目(0 始まり)の字句。なければ eof *)
+peekAt : Int => St => Tok;
+peekAt k := _ -> (e | ts) |-> ts -> atFront? k -> { Up(t) |-> t -> tokOf ; Down |-> eof };
+
+peek : St => Tok;
+peek := _ -> peekAt 0;
+
+(* 今の字句の始まりのバイト位置(終わりなら最後の位置) *)
+here : St => Int;
+here := _ -> (e | ts) |-> ts -> (:)? -> { Up(t | r) |-> t -> spanOf -> (a | b) |-> a ; Down |-> e };
+
+adv : St => St;
+adv := _ -> (e | ts) |-> ts -> (:)? -> { Up(t | r) |-> (t -> spanOf -> (a | b) |-> b | r) ; Down |-> (e | ts) };
+
+isSym : Str => Tok => Truth;
+isSym s := _ -> { TSym(x) |-> x -> isStr s ; else |-> no };
+
+isName : Str => Tok => Truth;
+isName s := _ -> { TName(x) |-> x -> isStr s ; else |-> no };
+
+anyName : Tok => Truth;
+anyName := _ -> { TName(x) |-> yes ; else |-> no };
+
+symAt : Int => Str => St => Truth;
+symAt k s := _ -> peekAt k -> isSym s;
+
+nameAt : Int => Str => St => Truth;
+nameAt k s := _ -> peekAt k -> isName s;
+
+(* 次の字句の前が詰まっているか(k 番目の字句の Gap が Tight) *)
+tightAt : Int => St => Truth;
+tightAt k := _ -> (e | ts) |-> ts -> atFront? k -> { Up(t) |-> t -> gapOf -> { Tight |-> yes ; Spaced |-> no } ; Down |-> no };
+
+(* < のすぐ後に空白がない: リストの始まり *)
+listStart : St => Truth;
+listStart := _ -> st |-> <st -> symAt 0 "<", st -> tightAt 1> -> allOf;
+
+(* 比較の < *)
+lessSym : St => Truth;
+lessSym := _ -> st |-> <st -> symAt 0 "<", st -> listStart -> notT> -> allOf;
+
+fail? : Str => St => u'A +| d'ParseErr;
+fail? m := _ -> st |-> (m | st -> here) -> ParseErr.ParseErr -> inD;
+
+(* 記号 s を読む *)
+expect? : Str => St => u'St +| d'ParseErr;
+expect? s := _ -> st |-> st -> symAt 0 s -> { Yes |-> st -> adv -> inU ; No |-> st -> fail? (f"ここには {s} が必要です") };
+
+(* 記号 s があれば読む: Up(進めた) / Down(そのまま) *)
+accept? : Str => St => u'St +| d'St;
+accept? s := _ -> st |-> st -> symAt 0 s -> { Yes |-> st -> adv -> inU ; No |-> st -> inD };
+
+(* 記号 s があれば読む(なければそのまま) *)
+skipSym : Str => St => St;
+skipSym s := _ -> st |-> st -> accept? s -> { Up(r) |-> r ; Down(r) |-> r };
+
+name? : St => u'(Str | St) +| d'ParseErr;
+name? := _ -> st |-> st -> peek -> { TName(x) |-> (x | st -> adv) -> inU ; else |-> st -> fail? "ここには名前が必要です" };
+
+(* 区間 (start | 最後に読んだ字句の終わり) をつけて、木の 1 つにする *)
+at : Int => St => Node Span => Expr Span;
+at a st := _ -> n |-> st -> (e | ts) |-> ((a | e) | n);
+
+startOf : Expr Span => Int;
+startOf := _ -> (sp | n) |-> sp -> (a | b) |-> a;
+
+(* 区間 (a | 今の位置) の木と、読んだ後の場所 *)
+done : Int => St => Node Span => u'(Expr Span | St) +| d'ParseErr;
+done a st := _ -> n |-> (n -> at a st | st) -> inU;
+
+(* 読む前の文脈: リストの中か(リストの中の > は閉じ括弧)、外で宣言された構成子の名前 *)
+type Cx := ( inList: Truth | ctors: Str* );
+
+inList : Cx => Cx;
+inList := _ -> (l | ks) |-> (yes | ks);
+
+outList : Cx => Cx;
+outList := _ -> (l | ks) |-> (no | ks);
+
+(* u'X と d'X *)
+lanePrefix : Str => Truth;
+lanePrefix := _ -> n |-> <<n -> startsWith "u'", n -> startsWith "d'"> -> anyOf, { (2 < (n -> lenBytes))? -> yes ; else -> no }> -> allOf;
+
+(* k 番目から「名前 | 名前 … )」が続き、その後に |-> があるか *)
+recvNames : Int => St => Truth;
+rec recvNames k := _ -> st |-> st -> peekAt k -> anyName -> {
+  Yes |-> st -> symAt (k + 1) "|" -> {
+    Yes |-> st -> recvNames (k + 2) ;
+    No |-> <st -> symAt (k + 1) ")", st -> symAt (k + 2) "|->"> -> allOf
+  } ;
+  No |-> no
+};
+
+(* 流れてきた値を名前に受ける段が続くか: (h | t) |->、x |->、() |-> *)
+recvAhead : St => Truth;
+recvAhead := _ -> st |-> <<st -> symAt 0 "(", st -> recvNames 1> -> allOf,
+                         <st -> peekAt 0 -> anyName, st -> symAt 1 "|->"> -> allOf,
+                         <st -> symAt 0 "(", st -> symAt 1 ")", st -> symAt 2 "|->"> -> allOf> -> anyOf;
+
+(* -> の後の { が構成子ごとの分岐か(ガードは { (条件)? … と { else -> …) *)
+twoWay : St => Truth;
+twoWay := _ -> st |-> <st -> symAt 0 "{", st -> peekAt 1 -> anyName,
+                       <st -> nameAt 1 "else" -> notT, st -> symAt 2 "|->"> -> anyOf> -> allOf;
+
+(* 関数の引数になれる式の始まりか *)
+startsAtom : St => Truth;
+startsAtom := _ -> st |-> st -> peek -> {
+  TName(x) |-> <x -> isStr "mod", x -> isStr "and", x -> isStr "rec"> -> anyOf -> notT ;
+  TNum(n) |-> yes ;
+  TStr(s) |-> yes ;
+  TChar(c) |-> yes ;
+  THole(i) |-> yes ;
+  TFOpen |-> yes ;
+  TSym(s) |-> <s -> isStr "(", st -> listStart> -> anyOf ;
+  else |-> no
+};
+
+(* 後ろに .1 と付けられない式(つなげて書くのは許さない) *)
+noMoreDot : St => Truth;
+noMoreDot := _ -> st |-> <st -> peek -> { THole(i) |-> yes ; else |-> no }, st -> symAt 0 ".",
+                          <st -> peekAt 0 -> anyName, st -> symAt 1 ".", st -> peekAt 2 -> anyName> -> allOf> -> anyOf;
+
+chained := "つなげて書けません。(_.1).2 のように括弧で囲みます";
+
+op : Str => (Expr Span | Expr Span) => St => u'(Expr Span | St) +| d'ParseErr;
+op o ab := _ -> st |-> ab -> (a | b) |-> (o | a | b) -> Node.EOp -> done (a -> startOf) st;
+
+rec pipeline? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and stages? : Cx => (Expr Span | St) => u'(Expr Span | St) +| d'ParseErr
+and stage? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and comparison? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and concatenation? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and additive? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and addMore? : Cx => (Expr Span | St) => u'(Expr Span | St) +| d'ParseErr
+and term? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and termMore? : Cx => (Expr Span | St) => u'(Expr Span | St) +| d'ParseErr
+and application? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and appMore? : Cx => (Expr Span | St) => u'(Expr Span | St) +| d'ParseErr
+and atom? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and atomHead? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and interpol? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and embed? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and listItems? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and paren? : Cx => Int => St => u'(Expr Span | St) +| d'ParseErr
+and parenItems? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and box? : Cx => Truth => St => u'(Expr Span | St) +| d'ParseErr
+and guard? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and clauses? : Cx => Int => (Expr Span | Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and recv? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and recvList? : Str* => St => u'(Str* | St) +| d'ParseErr
+and branch? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and arms? : Cx => Int => (Pat | Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and pattern? : Cx => St => u'(Pat | St) +| d'ParseErr
+and patRest? : Cx => Str => St => u'(Pat | St) +| d'ParseErr
+and patNames? : Str* => St => u'(Str* | St) +| d'ParseErr;
+
+pipeline? cx := _ -> comparison? cx -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD };
+
+stages? cx := _ -> (h | st) |-> st -> symAt 0 "->?" -> {
+  Yes |-> st -> adv -> comparison? cx -> {
+    Up(s | st2) |-> (h | s) -> Node.ETry -> done (h -> startOf) st2 -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  No |-> st -> symAt 0 "->" -> {
+    Yes |-> st -> adv -> stage? cx -> {
+      Up(s | st2) |-> (h | s) -> Node.EPipe -> done (h -> startOf) st2 -> { Up(p) |-> p -> stages? cx ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
+    No |-> (h | st) -> inU
+  }
+};
+
+stage? cx := _ -> st |-> st -> recvAhead -> {
+  Yes |-> st -> recv? cx ;
+  No |-> st -> twoWay -> { Yes |-> st -> branch? cx ; No |-> st -> comparison? cx }
+};
+
+comparison? cx := _ -> concatenation? cx -> {
+  Up(a | st) |-> st -> symAt 0 "=" -> {
+    Yes |-> st -> adv -> concatenation? cx -> { Up(b | st2) |-> st2 -> op "=" (a | b) ; Down(m) |-> m -> inD } ;
+    No |-> st -> lessSym -> {
+      Yes |-> st -> adv -> concatenation? cx -> { Up(b | st2) |-> st2 -> op "<" (a | b) ; Down(m) |-> m -> inD } ;
+      No |-> cx -> (l | ks) |-> <st -> symAt 0 ">", l -> notT> -> allOf -> {
+        Yes |-> st -> adv -> concatenation? cx -> { Up(b | st2) |-> st2 -> op ">" (a | b) ; Down(m) |-> m -> inD } ;
+        No |-> (a | st) -> inU
+      }
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+(* a ++ b は右結合 *)
+concatenation? cx := _ -> additive? cx -> {
+  Up(a | st) |-> st -> symAt 0 "++" -> {
+    Yes |-> st -> adv -> concatenation? cx -> { Up(b | st2) |-> st2 -> op "++" (a | b) ; Down(m) |-> m -> inD } ;
+    No |-> (a | st) -> inU
+  } ;
+  Down(m) |-> m -> inD
+};
+
+additive? cx := _ -> term? cx -> { Up(p) |-> p -> addMore? cx ; Down(m) |-> m -> inD };
+
+addMore? cx := _ -> (a | st) |-> st -> peek -> {
+  TSym(s) |-> <s -> isStr "+", s -> isStr "-"> -> anyOf -> {
+    Yes |-> st -> adv -> term? cx -> {
+      Up(b | st2) |-> st2 -> op s (a | b) -> { Up(p) |-> p -> addMore? cx ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
+    No |-> (a | st) -> inU
+  } ;
+  else |-> (a | st) -> inU
+};
+
+term? cx := _ -> application? cx -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD };
+
+termMore? cx := _ -> (a | st) |-> st -> peek -> {
+  TSym(s) |-> <s -> isStr "*", s -> isStr "/"> -> anyOf -> {
+    Yes |-> st -> adv -> application? cx -> {
+      Up(b | st2) |-> st2 -> op s (a | b) -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
+    No |-> (a | st) -> inU
+  } ;
+  TName(x) |-> x -> isStr "mod" -> {
+    Yes |-> st -> adv -> application? cx -> {
+      Up(b | st2) |-> st2 -> op "mod" (a | b) -> { Up(p) |-> p -> termMore? cx ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
+    No |-> (a | st) -> inU
+  } ;
+  else |-> (a | st) -> inU
+};
+
+application? cx := _ -> atom? cx -> { Up(p) |-> p -> appMore? cx ; Down(m) |-> m -> inD };
+
+appMore? cx := _ -> (f | st) |-> <st -> nameAt 0 "fn", st -> symAt 1 "["> -> allOf -> {
+  Yes |-> st -> fail? "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ])" ;
+  No |-> st -> startsAtom -> {
+    Yes |-> st -> atom? cx -> {
+      Up(a | st2) |-> (f | a) -> Node.EApp -> done (f -> startOf) st2 -> { Up(p) |-> p -> appMore? cx ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
+    No |-> (f | st) -> inU
+  }
+};
+
+atom? cx := _ -> st |-> st -> here -> a |-> st -> noMoreDot -> already |-> st -> atomHead? cx -> {
+  Up(e | st2) |-> st2 -> symAt 0 "." -> {
+    No |-> (e | st2) -> inU ;
+    Yes |-> already -> {
+      Yes |-> st2 -> fail? chained ;
+      No |-> st2 -> adv -> st3 |-> st3 -> peek -> {
+        TNum(n) |-> { (n < 1)? -> st3 -> fail? "番号は 1 から始まります(.1 が 1 番目)" ;
+                      else -> st3 -> adv -> st4 |-> st4 -> symAt 0 "." -> {
+                        Yes |-> st4 -> fail? chained ;
+                        No |-> (n | e) -> Node.EProj -> done a st4
+                      } } ;
+        else |-> st3 -> fail? ". の後には番号を書きます"
+      }
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+atomHead? cx := _ -> st |-> st -> here -> a |-> st -> adv -> st1 |-> st -> peek -> {
+  TNum(n) |-> n -> Lit.LInt -> Node.ELit -> done a st1 ;
+  TStr(s) |-> s -> Lit.LStr -> Node.ELit -> done a st1 ;
+  TChar(c) |-> c -> Lit.LChar -> Node.ELit -> done a st1 ;
+  THole(i) |-> (i | () -> Node.EHole -> at a st1) -> Node.EProj -> done a st1 ;
+  TFOpen |-> st1 -> interpol? cx a <> ;
+  TFText(t) |-> st -> fail? "式が必要です" ;
+  TFClose |-> st -> fail? "式が必要です" ;
+  TName(x) |-> x -> isStr "_" -> {
+    Yes |-> () -> Node.EHole -> done a st1 ;
+    No |-> <st -> symAt 1 ".", st -> peekAt 2 -> anyName> -> allOf -> {
+      Yes |-> st1 -> adv -> name? -> { Up(c | st3) |-> (x | c) -> Node.EQual -> done a st3 ; Down(m) |-> m -> inD } ;
+      No |-> <x -> isStr "fn", st -> symAt 1 "["> -> allOf -> {
+        Yes |-> st -> box? cx yes ;
+        No |-> x -> Node.EVar -> done a st1
+      }
+    }
+  } ;
+  TSym(s) |-> {
+    (s = ".")? -> st1 -> peek -> { TName(c) |-> c -> Node.EDotIdent -> done a (st1 -> adv) ; else |-> st1 -> fail? ". の後には、構成子の名前を書きます(.Red)" } ;
+    (s = "[")? -> st -> box? cx no ;
+    (s = "<")? -> st1 -> accept? ">" -> {
+      Up(st2) |-> <> -> Node.EList -> done a st2 ;
+      Down(st2) |-> st2 -> listItems? (cx -> inList) a <>
+    } ;
+    (s = "{")? -> st -> guard? cx ;
+    (s = "(")? -> st1 -> paren? (cx -> outList) a ;
+    else -> st -> fail? "式が必要です"
+  }
+};
+
+(* f"…" の中: 文字列の部分は ELit、{ 式 } は埋め込み。acc は読んだ部品(逆順) *)
+interpol? cx a acc := _ -> st |-> st -> here -> b |-> st -> adv -> st1 |-> st -> peek -> {
+  TFText(t) |-> st1 -> interpol? cx a ((t -> Lit.LStr -> Node.ELit -> at b st1 | acc) -> (:)) ;
+  TFClose |-> acc -> reverse -> Node.EInterpol -> done a st1 ;
+  TSym(s) |-> {
+    (s = "{")? -> st1 -> symAt 0 "}" -> {
+      Yes |-> st1 -> fail? "f\"…\" の { } の中に式がありません" ;
+      No |-> st1 -> embed? (cx -> outList) a acc
+    } ;
+    else -> st -> fail? "f\"…\" の中が読めません"
+  } ;
+  else |-> st -> fail? "f\"…\" の中が読めません"
+};
+
+(* 埋め込みの { の後: 式 1 つと } *)
+embed? cx a acc := _ -> pipeline? cx -> {
+  Up(e | st) |-> st -> symAt 0 "}" -> {
+    Yes |-> st -> adv -> interpol? cx a ((e | acc) -> (:)) ;
+    No |-> st -> fail? "f\"…\" の { } の中は、式 1 つです"
+  } ;
+  Down(m) |-> m -> inD
+};
+
+listItems? cx a acc := _ -> pipeline? cx -> {
+  Up(e | st) |-> st -> accept? "," -> {
+    Up(st2) |-> st2 -> listItems? cx a ((e | acc) -> (:)) ;
+    Down(st2) |-> st2 -> expect? ">" -> { Up(st3) |-> (e | acc) -> (:) -> reverse -> Node.EList -> done a st3 ; Down(m) |-> m -> inD }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+paren? cx a := _ -> st |-> st -> accept? ":" -> {
+  Up(st2) |-> st2 -> expect? ")" -> {
+    Up(st3) |-> st3 -> accept? "?" -> { Up(st4) |-> () -> Node.EConsTest -> done a st4 ; Down(st4) |-> () -> Node.EConsFn -> done a st4 } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down(st2) |-> st2 -> accept? ")" -> {
+    Up(st3) |-> () -> Node.EUnit -> done a st3 ;
+    Down(st3) |-> st3 -> parenItems? cx a <>
+  }
+};
+
+parenItems? cx a acc := _ -> pipeline? cx -> {
+  Up(e | st) |-> st -> accept? "|" -> {
+    Up(st2) |-> st2 -> parenItems? cx a ((e | acc) -> (:)) ;
+    Down(st2) |-> st2 -> expect? ")" -> {
+      Up(st3) |-> acc -> (:)? -> {
+        Up(h | t) |-> (e | acc) -> (:) -> reverse -> Node.ETuple -> done a st3 ;
+        Down |-> st3 -> accept? "?" -> { Up(st4) |-> e -> Node.ESensorCond -> done a st4 ; Down(st4) |-> (e | st4) -> inU }
+      } ;
+      Down(m) |-> m -> inD
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+(* [ 本体 ] と fn [ 本体 ]。本体の頭は、入力を名前に受ける形でもよい *)
+box? cx input := _ -> st |-> st -> here -> a |-> input -> { Yes |-> st -> adv ; No |-> st } -> expect? "[" -> {
+  Up(st2) |-> cx -> outList -> cx2 |-> st2 -> recvAhead -> { Yes |-> st2 -> recv? cx2 ; No |-> st2 -> pipeline? cx2 } -> {
+    Up(b | st3) |-> st3 -> expect? "]" -> {
+      Up(st4) |-> input -> { Yes |-> b -> Node.EFnBox ; No |-> b -> Node.EBox } -> done a st4 ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down(m) |-> m -> inD
+};
+
+guard? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" -> { Up(st2) |-> st2 -> clauses? (cx -> outList) a <> ; Down(m) |-> m -> inD };
+
+clauses? cx a acc := _ -> st |-> st -> nameAt 0 "else" -> {
+  Yes |-> st -> adv -> expect? "->" -> {
+    Up(st2) |-> st2 -> pipeline? cx -> {
+      Up(fb | st3) |-> st3 -> skipSym ";" -> expect? "}" -> {
+        Up(st4) |-> (acc -> reverse | fb) -> Node.EBranchGuard -> done a st4 ;
+        Down(m) |-> m -> inD
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  No |-> st -> comparison? cx -> {
+    Up(c | st2) |-> c -> (sp | n) |-> n -> {
+      ESensorCond(t) |-> st2 -> expect? "->" -> {
+        Up(st3) |-> st3 -> pipeline? cx -> {
+          Up(b | st4) |-> st4 -> symAt 0 "}" -> {
+            Yes |-> st4 -> fail? "ガードの最後には else -> 式 が必要です" ;
+            No |-> st4 -> expect? ";" -> { Up(st5) |-> st5 -> clauses? cx a (((t | b) | acc) -> (:)) ; Down(m) |-> m -> inD }
+          } ;
+          Down(m) |-> m -> inD
+        } ;
+        Down(m) |-> m -> inD
+      } ;
+      else |-> st -> fail? "ガードは (条件)? -> 式 を並べ、最後に else -> 式 を置きます"
+    } ;
+    Down(m) |-> m -> inD
+  }
+};
+
+(* (h | t) |-> 本体、x |-> 本体、() |-> 本体 *)
+recv? cx := _ -> st |-> st -> here -> a |-> st -> symAt 1 "|->" -> {
+  Yes |-> st -> name? -> {
+    Up(x | st2) |-> st2 -> adv -> pipeline? cx -> { Up(b | st3) |-> (<x> | b) -> Node.ERecv -> done a st3 ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  No |-> st -> expect? "(" -> {
+    Up(st2) |-> st2 -> accept? ")" -> { Up(st3) |-> (<> | st3) -> inU ; Down(st3) |-> st3 -> recvList? <> } -> {
+      Up(xs | st4) |-> st4 -> expect? "|->" -> {
+        Up(st5) |-> st5 -> pipeline? cx -> { Up(b | st6) |-> (xs | b) -> Node.ERecv -> done a st6 ; Down(m) |-> m -> inD } ;
+        Down(m) |-> m -> inD
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  }
+};
+
+recvList? acc := _ -> name? -> {
+  Up(x | st) |-> st -> accept? "|" -> {
+    Up(st2) |-> st2 -> recvList? ((x | acc) -> (:)) ;
+    Down(st2) |-> st2 -> expect? ")" -> { Up(st3) |-> ((x | acc) -> (:) -> reverse | st3) -> inU ; Down(m) |-> m -> inD }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+branch? cx := _ -> st |-> st -> here -> a |-> st -> expect? "{" -> { Up(st2) |-> st2 -> arms? cx a <> ; Down(m) |-> m -> inD };
+
+arms? cx a acc := _ -> st |-> st -> nameAt 0 "else" -> {
+  Yes |-> st -> adv -> expect? "|->" -> {
+    Up(st2) |-> st2 -> pipeline? cx -> {
+      Up(b | st3) |-> st3 -> accept? ";" -> { Up(st4) |-> st4 -> symAt 0 "}" ; Down(st4) |-> yes } -> {
+        No |-> st -> fail? "else は一番最後に置きます" ;
+        Yes |-> st3 -> skipSym ";" -> expect? "}" -> {
+          Up(st5) |-> (acc -> reverse | b -> Opt.Present) -> Node.EBranch -> done a st5 ;
+          Down(m) |-> m -> inD
+        }
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  No |-> st -> pattern? cx -> {
+    Up(p | st2) |-> st2 -> expect? "|->" -> {
+      Up(st3) |-> st3 -> pipeline? cx -> {
+        Up(b | st4) |-> ((p | b) | acc) -> (:) -> acc2 |-> st4 -> accept? ";" -> {
+          Up(st5) |-> st5 -> symAt 0 "}" -> {
+            No |-> st5 -> arms? cx a acc2 ;
+            Yes |-> st5 -> adv -> st6 |-> (acc2 -> reverse | () -> Opt.Absent) -> Node.EBranch -> done a st6
+          } ;
+          Down(st5) |-> st5 -> expect? "}" -> { Up(st6) |-> (acc2 -> reverse | () -> Opt.Absent) -> Node.EBranch -> done a st6 ; Down(m) |-> m -> inD }
+        } ;
+        Down(m) |-> m -> inD
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  }
+};
+
+pattern? cx := _ -> name? -> {
+  Up(n | st) |-> st -> symAt 0 "." -> {
+    Yes |-> st -> adv -> name? -> { Up(c | st2) |-> st2 -> patRest? cx (f"{n}.{c}") ; Down(m) |-> m -> inD } ;
+    No |-> st -> patRest? cx n
+  } ;
+  Down(m) |-> m -> inD
+};
+
+patRest? cx n := _ -> st |-> st -> accept? "#" -> { Up(s) |-> s -> name? ; Down(s) |-> ("" | s) -> inU } -> {
+  Up(memo | st2) |-> st2 -> accept? "(" -> {
+    Down(st3) |-> ((n | memo | () -> PatInner.PNone) -> Pat.Pat | st3) -> inU ;
+    Up(st3) |-> cx -> (l | ks) |-> st3 -> peek -> {
+      TName(c) |-> <c -> oneOf? ks -> { Up |-> yes ; Down |-> no }, c -> lanePrefix, st3 -> symAt 1 "."> -> anyOf ;
+      else |-> no
+    } -> {
+      Yes |-> st3 -> pattern? cx -> {
+        Up(q | st4) |-> st4 -> expect? ")" -> { Up(st5) |-> ((n | memo | q -> PatInner.PSub) -> Pat.Pat | st5) -> inU ; Down(m) |-> m -> inD } ;
+        Down(m) |-> m -> inD
+      } ;
+      No |-> st3 -> patNames? <> -> {
+        Up(xs | st4) |-> ((n | memo | xs -> PatInner.PNames) -> Pat.Pat | st4) -> inU ;
+        Down(m) |-> m -> inD
+      }
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+patNames? acc := _ -> recvList? acc;
+
+(* ---- 型の書き方 ----
+   型 := 和 (=> 型)?。和 := レーン (+| レーン)*。レーン := u'X … か、適用。適用 := 名前 引数* か、後置。後置 := 原子 ** *)
+
+(* ty が u'X なら、その和の 1 つ *)
+laneOf : TypeExpr => (Str | TypeExpr);
+laneOf := _ -> t |-> t -> { TyLane(l | x) |-> (l | x) ; else |-> ("" | t) };
+
+mkSum : TypeExpr* => TypeExpr;
+mkSum := _ -> ts |-> ts -> only? -> {
+  Up(t) |-> t ;
+  Down |-> ts -> map laneOf -> TypeExpr.TySum
+};
+
+rec typeExpr? : St => u'(TypeExpr | St) +| d'ParseErr
+and tySum? : TypeExpr* => St => u'(TypeExpr | St) +| d'ParseErr
+and tyLane? : St => u'(TypeExpr | St) +| d'ParseErr
+and tyApp? : St => u'(TypeExpr | St) +| d'ParseErr
+and tyArgs? : Str => TypeExpr* => St => u'(TypeExpr | St) +| d'ParseErr
+and tyPost? : St => u'(TypeExpr | St) +| d'ParseErr
+and tyStars : TypeExpr => St => (TypeExpr | St)
+and tyAtom? : St => u'(TypeExpr | St) +| d'ParseErr
+and tyItems? : (Str | TypeExpr)* => St => u'(TypeExpr | St) +| d'ParseErr;
+
+typeExpr? := _ -> tySum? <> -> {
+  Up(a | st) |-> st -> accept? "=>" -> {
+    Up(st2) |-> st2 -> typeExpr? -> { Up(b | st3) |-> ((a | b) -> TypeExpr.TyFun | st3) -> inU ; Down(m) |-> m -> inD } ;
+    Down(st2) |-> (a | st2) -> inU
+  } ;
+  Down(m) |-> m -> inD
+};
+
+tySum? acc := _ -> tyLane? -> {
+  Up(t | st) |-> (t | acc) -> (:) -> acc2 |-> st -> accept? "+|" -> {
+    Up(st2) |-> st2 -> tySum? acc2 ;
+    Down(st2) |-> (acc2 -> reverse -> mkSum | st2) -> inU
+  } ;
+  Down(m) |-> m -> inD
+};
+
+tyLane? := _ -> st |-> st -> peek -> {
+  TName(w) |-> <w -> startsWith "u'", w -> startsWith "d'"> -> anyOf -> {
+    Yes |-> (w | (0 | 2)) -> sliceSpan? -> { Up(l) |-> l ; Down |-> "" } -> lane |-> w -> dropBytes 2 -> rest |-> st -> adv -> st2 |->
+      { (rest = "")? -> st2 -> tyPost? ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } -> {
+        Up(x | st3) |-> ((lane | x) -> TypeExpr.TyLane | st3) -> inU ;
+        Down(m) |-> m -> inD
+      } ;
+    No |-> st -> tyApp?
+  } ;
+  else |-> st -> tyApp?
+};
+
+tyApp? := _ -> st |-> st -> peek -> {
+  TName(n) |-> st -> symAt 1 "*" -> {
+    Yes |-> st -> tyPost? ;
+    No |-> st -> adv -> tyArgs? n <>
+  } ;
+  else |-> st -> tyPost?
+};
+
+(* 名前 n の後ろの引数(名前か ( で始まるもの)。and は仲間のシグネチャの区切り *)
+tyArgs? n acc := _ -> st |-> st -> peek -> {
+  TName(x) |-> x -> isStr "and" -> {
+    Yes |-> ((n | acc -> reverse) -> TypeExpr.TyName | st) -> inU ;
+    No |-> st -> tyPost? -> { Up(a | st2) |-> st2 -> tyArgs? n ((a | acc) -> (:)) ; Down(m) |-> m -> inD }
+  } ;
+  TSym(s) |-> s -> isStr "(" -> {
+    Yes |-> st -> tyPost? -> { Up(a | st2) |-> st2 -> tyArgs? n ((a | acc) -> (:)) ; Down(m) |-> m -> inD } ;
+    No |-> ((n | acc -> reverse) -> TypeExpr.TyName | st) -> inU
+  } ;
+  else |-> ((n | acc -> reverse) -> TypeExpr.TyName | st) -> inU
+};
+
+tyPost? := _ -> tyAtom? -> { Up(a | st) |-> st -> tyStars a -> inU ; Down(m) |-> m -> inD };
+
+tyStars a := _ -> st |-> st -> accept? "*" -> { Up(st2) |-> st2 -> tyStars (a -> TypeExpr.TyList) ; Down(st2) |-> (a | st2) };
+
+tyAtom? := _ -> st |-> st -> peek -> {
+  TName(n) |-> ((n | <>) -> TypeExpr.TyName | st -> adv) -> inU ;
+  TSym(s) |-> {
+    (s = "(")? -> st -> adv -> st2 |-> st2 -> accept? ")" -> {
+      Up(st3) |-> (<> -> TypeExpr.TyTuple | st3) -> inU ;
+      Down(st3) |-> st3 -> tyItems? <>
+    } ;
+    (s = "[")? -> st -> adv -> tySum? <> -> {
+      Up(a | st2) |-> st2 -> accept? "=>" -> {
+        Up(st3) |-> st3 -> tySum? <> -> {
+          Up(b | st4) |-> st4 -> accept? "=>" -> {
+            Up(st5) |-> st4 -> fail? "[ ] の中の => は 1 つだけです(流れてくるデータが 2 つ以上なら、束にします)" ;
+            Down(st5) |-> st5 -> expect? "]" -> { Up(st6) |-> ((a | b) -> TypeExpr.TyData | st6) -> inU ; Down(m) |-> m -> inD }
+          } ;
+          Down(m) |-> m -> inD
+        } ;
+        Down(st3) |-> st2 -> fail? "[ ] の中には、流れてくるデータ => 結果 を書きます"
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    else -> st -> fail? "型が必要です"
+  } ;
+  else |-> st -> fail? "型が必要です"
+};
+
+(* ( a: 型 | 型 | … ) の中。成分が 1 つでラベルがなければ、括弧はまとめるだけ *)
+tyItems? acc := _ -> st |-> <st -> peekAt 0 -> anyName, st -> symAt 1 ":"> -> allOf -> {
+  Yes |-> st -> name? -> { Up(l | st2) |-> st2 -> adv -> typeExpr? -> { Up(t | st3) |-> ((l | t) | st3) -> inU ; Down(m) |-> m -> inD } ; Down(m) |-> m -> inD } ;
+  No |-> st -> typeExpr? -> { Up(t | st3) |-> (("" | t) | st3) -> inU ; Down(m) |-> m -> inD }
+} -> {
+  Up(item | st4) |-> (item | acc) -> (:) -> acc2 |-> st4 -> accept? "|" -> {
+    Up(st5) |-> st5 -> tyItems? acc2 ;
+    Down(st5) |-> st5 -> expect? ")" -> {
+      Up(st6) |-> acc2 -> only? -> {
+        Up(it) |-> it -> (l | t) |-> { (l = "")? -> (t | st6) -> inU ; else -> (acc2 -> TypeExpr.TyTuple | st6) -> inU } ;
+        Down |-> (acc2 -> reverse -> TypeExpr.TyTuple | st6) -> inU
+      } ;
+      Down(m) |-> m -> inD
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+(* ---- 定義、シグネチャ、type、use ---- *)
+
+(* ファイルの中の type で宣言された構成子の名前。mode: 0 外、1 := 待ち、2 構成子の名前待ち、3 構成子の後、4 束の別名の中 *)
+ctorsIn : Int => Str* => Token* => Str*;
+rec ctorsIn mode acc := _ -> (:)? -> {
+  Down |-> acc ;
+  Up(tk | ts) |-> tk -> tokOf -> t |-> {
+    (mode = 0)? -> t -> isName "type" -> { Yes |-> ts -> ctorsIn 1 acc ; No |-> ts -> ctorsIn 0 acc } ;
+    (mode = 1)? -> t -> isSym ":=" -> { Yes |-> ts -> ctorsIn 2 acc ; No |-> ts -> ctorsIn 1 acc } ;
+    (mode = 2)? -> t -> { TName(c) |-> ts -> ctorsIn 3 ((c | acc) -> (:)) ; else |-> ts -> ctorsIn 4 acc } ;
+    (mode = 3)? -> t -> isSym "+|" -> {
+      Yes |-> ts -> ctorsIn 2 acc ;
+      No |-> t -> isSym ";" -> { Yes |-> ts -> ctorsIn 0 acc ; No |-> ts -> ctorsIn 3 acc }
+    } ;
+    else -> t -> isSym ";" -> { Yes |-> ts -> ctorsIn 0 acc ; No |-> ts -> ctorsIn 4 acc }
+  }
+};
+
+(* 名前の並び(引数): 名前でないところまで *)
+names : Str* => St => (Str* | St);
+rec names acc := _ -> st |-> st -> peek -> { TName(x) |-> st -> adv -> names ((x | acc) -> (:)) ; else |-> (acc -> reverse | st) };
+
+(* use a.b.c *)
+usePath? : Str* => St => u'(Str* | St) +| d'ParseErr;
+rec usePath? acc := _ -> name? -> {
+  Up(x | st) |-> (x | acc) -> (:) -> acc2 |-> st -> accept? "." -> { Up(st2) |-> st2 -> usePath? acc2 ; Down(st2) |-> (acc2 -> reverse | st2) -> inU } ;
+  Down(m) |-> m -> inD
+};
+
+(* 名前 : 型 *)
+oneSig? : St => u'((Str | TypeExpr) | St) +| d'ParseErr;
+oneSig? := _ -> name? -> {
+  Up(n | st) |-> st -> expect? ":" -> {
+    Up(st2) |-> st2 -> typeExpr? -> { Up(t | st3) |-> ((n | t) | st3) -> inU ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down(m) |-> m -> inD
+};
+
+sigs? : (Str | TypeExpr)* => St => u'((Str | TypeExpr)* | St) +| d'ParseErr;
+rec sigs? acc := _ -> oneSig? -> {
+  Up(s | st) |-> (s | acc) -> (:) -> acc2 |-> st -> nameAt 0 "and" -> {
+    Yes |-> st -> adv -> st2 |-> <st2 -> peekAt 0 -> anyName, st2 -> symAt 1 ":"> -> allOf -> {
+      Yes |-> st2 -> sigs? acc2 ;
+      No |-> st2 -> fail? "and の後には、仲間のシグネチャ(名前 : 型)を書きます"
+    } ;
+    No |-> (acc2 -> reverse | st) -> inU
+  } ;
+  Down(m) |-> m -> inD
+};
+
+sigDecl : (Str | TypeExpr) => Decl Span;
+sigDecl := _ -> Decl.DSig;
+
+sigName : (Str | TypeExpr) => Str;
+sigName := _ -> (n | t) |-> n;
+
+(* type の構成子 1 つ: 名前と中身の型(なければ ()) *)
+variant? : St => u'((Str | TypeExpr) | St) +| d'ParseErr;
+variant? := _ -> name? -> {
+  Up(c | st) |-> <st -> symAt 0 "+|", st -> symAt 0 ";"> -> anyOf -> {
+    Yes |-> ((c | <> -> TypeExpr.TyTuple) | st) -> inU ;
+    No |-> st -> symAt 0 "(" -> { Yes |-> st -> tyPost? ; No |-> st -> tyApp? } -> { Up(t | st2) |-> ((c | t) | st2) -> inU ; Down(m) |-> m -> inD }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+variants? : (Str | TypeExpr)* => St => u'(TypeExpr | St) +| d'ParseErr;
+rec variants? acc := _ -> variant? -> {
+  Up(v | st) |-> (v | acc) -> (:) -> acc2 |-> st -> accept? "+|" -> {
+    Up(st2) |-> st2 -> variants? acc2 ;
+    Down(st2) |-> (acc2 -> reverse -> TypeExpr.TySum | st2) -> inU
+  } ;
+  Down(m) |-> m -> inD
+};
+
+typeDecl? : St => u'((Decl Span)* | St) +| d'ParseErr;
+typeDecl? := _ -> adv -> name? -> {
+  Up(n | st) |-> st -> names <> -> (ps | st2) |-> st2 -> expect? ":=" -> {
+    Up(st3) |-> st3 -> symAt 0 "(" -> { Yes |-> st3 -> typeExpr? ; No |-> st3 -> variants? <> } -> {
+      Up(t | st4) |-> (<(n | ps | t) -> Decl.DType> | st4) -> inU ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down(m) |-> m -> inD
+};
+
+sigDecls? : Truth => St => u'((Decl Span)* | St) +| d'ParseErr;
+sigDecls? isRec := _ -> st |-> st -> here -> a |-> st -> sigs? <> -> {
+  Up(ss | st2) |-> isRec -> {
+    Yes |-> ((ss -> map sigName -> Decl.DRecGroup | ss -> map sigDecl) -> (:) | st2) -> inU ;
+    No |-> ss -> only? -> {
+      Up(s) |-> (<s -> sigDecl> | st2) -> inU ;
+      Down |-> ("and でつなぐシグネチャ(呼び合う組の宣言)には rec が必要です" | a) -> ParseErr.ParseErr -> inD
+    }
+  } ;
+  Down(m) |-> m -> inD
+};
+
+defDecl? : Cx => Truth => St => u'((Decl Span)* | St) +| d'ParseErr;
+defDecl? cx isRec := _ -> name? -> {
+  Up(n | st) |-> st -> names <> -> (ps | st2) |-> st2 -> expect? ":=" -> {
+    Up(st3) |-> st3 -> pipeline? cx -> {
+      Up(b | st4) |-> st4 -> nameAt 0 "and" -> {
+        Yes |-> st4 -> fail? "呼び合う定義は、先に rec a : 型 and b : 型; と組を宣言してから、a := …; b := …; と 1 つずつ定義します" ;
+        No |-> (<(n | isRec | ps | b) -> Decl.DDef> | st4) -> inU
+      } ;
+      Down(m) |-> m -> inD
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down(m) |-> m -> inD
+};
+
+item? : Cx => St => u'((Decl Span)* | St) +| d'ParseErr;
+item? cx := _ -> st |-> st -> nameAt 0 "rec" -> isRec |-> isRec -> { Yes |-> st -> adv ; No |-> st } -> st1 |->
+  <st1 -> nameAt 0 "use", isRec -> notT> -> allOf -> {
+    Yes |-> st1 -> adv -> usePath? <> -> { Up(p | st2) |-> (<p -> Decl.DUse> | st2) -> inU ; Down(m) |-> m -> inD } ;
+    No |-> <st1 -> peekAt 0 -> anyName, st1 -> symAt 1 ":"> -> allOf -> {
+      Yes |-> st1 -> sigDecls? isRec ;
+      No |-> <st1 -> nameAt 0 "type", st1 -> peekAt 1 -> anyName, isRec -> notT> -> allOf -> {
+        Yes |-> st1 -> typeDecl? ;
+        No |-> st1 -> defDecl? cx isRec
+      }
+    }
+  };
+
+items? : Cx => (Decl Span)* => St => u'(Decl Span)* +| d'ParseErr;
+rec items? cx acc := _ -> st |-> st -> peek -> isSym "" -> {
+  Yes |-> acc -> reverse -> inU ;
+  No |-> st -> item? cx -> {
+    Up(ds | st2) |-> st2 -> expect? ";" -> { Up(st3) |-> st3 -> items? cx (ds -> revOnto acc) ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  }
+};
+
+(* 構文の木を作る。ctors は、ファイルの外で宣言された構成子の名前 *)
+parse? : Str* => Token* => u'(Decl Span)* +| d'ParseErr;
+parse? ks := _ -> ts |-> (0 | ts) -> items? (no | ts -> ctorsIn 0 ks) <>;

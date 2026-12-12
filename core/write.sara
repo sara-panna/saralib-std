@@ -1,0 +1,181 @@
+(* 構文の木(core.syntax)を、sara の字に戻す。use core.write; で読む。
+   式は、組み立てた順がわかるように括弧で包む(cotta は ( e ) を e と同じに読む)。
+   パイプの段の、名前を受ける段(x |-> …)と分岐({ X |-> … })だけは、括弧で包むと読めないので、そのまま書く。
+   テストで、元のプログラムと、読んで書き戻したプログラムが、cotta で同じ Core になるかを比べるのに使う。 *)
+
+use core.lex;
+use core.syntax;
+
+paren : Str => Str;
+paren := _ -> s |-> <"(", s, ")"> -> concat;
+
+escChar : Char => Str;
+escChar := _ -> c |-> c -> codePoint -> k |-> {
+  (k = 34)? -> "\\\"" ;
+  (k = 92)? -> "\\\\" ;
+  else -> c -> toStr
+};
+
+(* f"…" の文字列の部分: " と \ に加えて、{ と } も 2 つ重ねる *)
+escCharF : Char => Str;
+escCharF := _ -> c |-> c -> codePoint -> k |-> {
+  (k = 123)? -> "{{" ;
+  (k = 125)? -> "}}" ;
+  else -> c -> escChar
+};
+
+escCharLit : Char => Str;
+escCharLit := _ -> c |-> c -> codePoint -> k |-> {
+  (k = 39)? -> "\\'" ;
+  (k = 92)? -> "\\\\" ;
+  (k = 10)? -> "\\n" ;
+  (k = 9)? -> "\\t" ;
+  else -> c -> toStr
+};
+
+wLit : Lit => Str;
+wLit := _ -> {
+  LInt(n) |-> n -> showInt ;
+  LStr(s) |-> <"\"", s -> scalars -> map escChar -> concat, "\""> -> concat ;
+  LChar(c) |-> <"'", c -> escCharLit, "'"> -> concat
+};
+
+(* 受ける名前: x、(h | t)、() *)
+wNames : Str* => Str;
+wNames := _ -> xs |-> xs -> only? -> { Up(x) |-> x ; Down |-> xs -> join " | " -> paren };
+
+wPat : Pat => Str;
+rec wPat := _ -> { Pat(n | memo | inner) |->
+  <n, { (memo = "")? -> "" ; else -> <" # ", memo> -> concat },
+   inner -> { PNone |-> "" ; PNames(xs) |-> xs -> join " | " -> paren ; PSub(p) |-> p -> wPat -> paren }> -> concat };
+
+nodeOf : Expr Span => Node Span;
+nodeOf := _ -> (sp | n) |-> n;
+
+rec wE : Expr Span => Str
+and wChain : Expr Span => Str
+and wStage : Expr Span => Str
+and wBody : Expr Span => Str
+and wRecv : (Str* | Expr Span) => Str
+and wBranch : ((Pat | Expr Span)* | Opt (Expr Span)) => Str
+and wArm : (Pat | Expr Span) => Str
+and wGuard : (Expr Span | Expr Span) => Str
+and wPart : Expr Span => Str;
+
+wE := _ -> e |-> e -> nodeOf -> {
+  EHole |-> "_" ;
+  EUnit |-> "()" ;
+  ELit(l) |-> l -> wLit ;
+  EVar(x) |-> x ;
+  EDotIdent(x) |-> <".", x> -> concat ;
+  EQual(t | x) |-> <t, ".", x> -> concat ;
+  EProj(i | t) |-> <t -> wE -> paren, ".", i -> showInt> -> concat ;
+  EApp(f | a) |-> <f -> wE, " ", a -> wE> -> concat -> paren ;
+  ETuple(xs) |-> xs -> map wE -> join " | " -> paren ;
+  EList(xs) |-> <"<", xs -> map wE -> join ", ", ">"> -> concat ;
+  EInterpol(ps) |-> <"f\"", ps -> map wPart -> concat, "\""> -> concat ;
+  EBox(b) |-> <"[ ", b -> wBody, " ]"> -> concat ;
+  EFnBox(b) |-> <"fn [ ", b -> wBody, " ]"> -> concat -> paren ;
+  ESensorCond(c) |-> <c -> wE -> paren, "?"> -> concat ;
+  EBranchGuard(gs | fb) |-> <"{ ", gs -> map wGuard -> concat, "else -> ", fb -> wE, " }"> -> concat ;
+  EConsFn |-> "(:)" ;
+  EConsTest |-> "(:)?" ;
+  EOp(o | a | b) |-> <a -> wE, " ", o, " ", b -> wE> -> concat -> paren ;
+  EPipe(l | r) |-> e -> wChain -> paren ;
+  ETry(l | r) |-> e -> wChain -> paren ;
+  ERecv(p) |-> p -> wRecv ;
+  EBranch(p) |-> p -> wBranch
+};
+
+(* a -> f -> g は 1 つのパイプとして書く *)
+wChain := _ -> e |-> e -> nodeOf -> {
+  EPipe(l | r) |-> <l -> wChain, " -> ", r -> wStage> -> concat ;
+  ETry(l | r) |-> <l -> wChain, " ->? ", r -> wStage> -> concat ;
+  else |-> e -> wE
+};
+
+wStage := _ -> e |-> e -> nodeOf -> {
+  ERecv(p) |-> p -> wRecv ;
+  EBranch(p) |-> p -> wBranch ;
+  else |-> e -> wE
+};
+
+wBody := _ -> wStage;
+
+wRecv := _ -> (xs | b) |-> <{ (xs = <>)? -> "()" ; else -> xs -> wNames }, " |-> ", b -> wE> -> concat;
+
+wArm := _ -> (p | b) |-> <p -> wPat, " |-> ", b -> wE> -> concat;
+
+wBranch := _ -> (arms | fb) |-> <"{ ", (arms -> map wArm) ++ (fb -> { Present(b) |-> <<"else |-> ", b -> wE> -> concat> ; Absent |-> <> }) -> join " ; ", " }"> -> concat;
+
+wGuard := _ -> (c | b) |-> <c -> wE -> paren, "? -> ", b -> wE, " ; "> -> concat;
+
+(* f"…" の部品: 文字列の部分はそのまま(エスケープして)、ほかは { 式 } *)
+wPart := _ -> e |-> e -> nodeOf -> {
+  ELit(l) |-> l -> { LStr(t) |-> t -> scalars -> map escCharF -> concat ; else |-> <"{", e -> wE, "}"> -> concat } ;
+  else |-> <"{", e -> wE, "}"> -> concat
+};
+
+(* ---- 型 ---- *)
+
+rec wT : TypeExpr => Str
+and wTAtom : TypeExpr => Str
+and wTSide : TypeExpr => Str
+and wTItem : (Str | TypeExpr) => Str
+and wVariant : (Str | TypeExpr) => Str;
+
+wT := _ -> t |-> t -> {
+  TyName(n | args) |-> <n> ++ (args -> map wTAtom) -> join " " ;
+  TyList(x) |-> t -> wTAtom ;
+  TyTuple(xs) |-> t -> wTAtom ;
+  TyFun(a | b) |-> <a -> wTSide, " => ", b -> wT> -> concat ;
+  TyData(a | b) |-> <"[ ", a -> wTSide, " => ", b -> wTSide, " ]"> -> concat ;
+  TySum(vs) |-> vs -> map wVariant -> join " +| " ;
+  TyLane(p) |-> p -> wVariant
+};
+
+wTAtom := _ -> t |-> t -> {
+  TyName(n | args) |-> { (args = <>)? -> n ; else -> t -> wT -> paren } ;
+  TyList(x) |-> <x -> wTAtom, "*"> -> concat ;
+  TyTuple(xs) |-> xs -> map wTItem -> join " | " -> paren ;
+  else |-> t -> wT -> paren
+};
+
+(* => の左と、[ ] の中の両側: 関数なら括弧で包む *)
+wTSide := _ -> t |-> t -> { TyFun(p) |-> t -> wT -> paren ; TyData(p) |-> t -> wT -> paren ; else |-> t -> wT };
+
+wTItem := _ -> (l | t) |-> { (l = "")? -> t -> wT ; else -> <l, ": ", t -> wT> -> concat };
+
+(* u'X、d'X と、構成子 C 中身 *)
+wVariant := _ -> (n | t) |-> <n -> startsWith "u'", n -> startsWith "d'"> -> anyOf -> {
+  Yes |-> <n, t -> wTAtom> -> concat ;
+  No |-> t -> { TyTuple(xs) |-> { (xs = <>)? -> n ; else -> <n, " ", t -> wTAtom> -> concat } ; else |-> <n, " ", t -> wTAtom> -> concat }
+};
+
+(* ---- 宣言 ---- *)
+
+sigText : Decl Span => Str;
+sigText := _ -> { DSig(n | t) |-> <n, " : ", t -> wT> -> concat ; else |-> "" };
+
+wDecl : Decl Span => Str;
+wDecl := _ -> {
+  DUse(ps) |-> <"use ", ps -> join ".", ";"> -> concat ;
+  DSig(n | t) |-> <n, " : ", t -> wT, ";"> -> concat ;
+  DRecGroup(ns) |-> "" ;
+  DDef(n | r | ps | b) |-> <r -> { Yes |-> "rec " ; No |-> "" }, <n> ++ ps -> join " ", " := ", b -> wE, ";"> -> concat ;
+  DType(n | ps | t) |-> <"type ", <n> ++ ps -> join " ", " := ", t -> wT, ";"> -> concat
+};
+
+(* rec a : 型 and b : 型; は、DRecGroup とその後の DSig をまとめて 1 行にする *)
+wDecls : Str* => (Decl Span)* => Str;
+rec wDecls acc := _ -> (:)? -> {
+  Down |-> acc -> reverse -> join "\n" ;
+  Up(d | rest) |-> d -> {
+    DRecGroup(ns) |-> rest -> splitAt (ns -> length) -> (ss | more) |->
+      more -> wDecls ((<"rec ", ss -> map sigText -> join " and ", ";"> -> concat | acc) -> (:)) ;
+    else |-> rest -> wDecls ((d -> wDecl | acc) -> (:))
+  }
+};
+
+writeDecls : (Decl Span)* => Str;
+writeDecls := _ -> wDecls <>;

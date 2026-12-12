@@ -4,7 +4,32 @@ Core という言語の定義と検証です。`(*# core #*)` の印は、ここ
 
 Core は sara の部分集合なので、Core の検証も sara で書けます。core eval や、いずれの sara2core も、ここの隣に役目の名前で並べます。
 
-`std` と `std.lang` を使えます。
+`std` と `std.lang` を使えます(std は use なしで、std.lang は `use std.lang;` で)。
+
+## lex.sara
+
+sara2core の最初の段、字句です。`lex? : Str => u'Token* +| d'LexErr`。`use core.lex;` で読みます。
+
+- 字句は `Token (種類 | 区間 | 前に空白があるか)`。区間は std の `Span`(UTF-8 のバイトの半開区間)です。
+- 空白とコメントは読み飛ばして、次の字句の `Spaced` / `Tight` に残します。コメントそのものは持ちません(2026-12-11 に決めた形)。比較の `<` とリストの始まりの `<` の見分けも、この印で構文の段がします。
+- `→`、`↦`、`「 」` は、`->`、`|->`、`[ ]` と同じ記号の字句にします。
+- cotta の stage0 の字句と、テストのプログラム 139 個で同じ字句になります。f"…" は、仕様の LexMode の積み重ねで、埋め込みの中も普通の字句として読みます(入れ子も読めます)。まだ読まないもの(core の印、小数など)は、ファイルの先頭に書いてあります。
+- テストは `core/tests/lex.sara` です。
+
+## syntax.sara、parse.sara、write.sara
+
+sara2core の 2 段目、構文です。`parse? ctors : Token* => u'(Decl Span)* +| d'ParseErr`(`use core.parse;`)。
+
+- 木の形(`syntax.sara`)は、仕様の lexical-and-ir.md の `Expr Ann` と `Decl Ann` に合わせ、注釈はいまは区間です。仕様の木にない、cotta が読む形(パイプ、演算子、受ける段、else のある分岐など)は名前を足してあります。仕様の木は「そろえる」段が作るもので、この形と仕様の関係は、まだ決まっていません。
+- 読む順は cotta の stage0 の構文と同じです。シグネチャと type の右辺は、型の書き方の木(`TypeExpr`)にします。
+- `ctors` は、ファイルの外で宣言された構成子の名前です(枝の `Down(ParseErr(p))` の中を見分けるため)。
+- `write.sara` は木を sara の字に書き戻します。cotta のテストのプログラムと saralib-std のファイル(lex.sara と parse.sara 自身を含む)の 63 個で、元と書き戻したものが cotta で同じ Core になりました(2026-12-12)。読めないのは core の印のあるものです。f"…" の中に文字列のリテラルをそのまま埋め込んだもの(f"A{"😀"}B")は、文字列の部分と区別せずに書き戻すので、Core の concat の分け方だけが変わります(値は同じ)。
+- テストは `core/tests/parse.sara` です。
+
+## types.sara
+
+Core の形(`Core`、`Arm`、`Fallback`、`Prim`、`Test`、`GArm`、`Def`、`Group`)です。cotta の `stage0/core.ml` の core と同じです。
+`check.sara` と `eval/core_eval.sara` は、先頭の `use core.types;` でこれを読みます(2026-12-11 から。それまでは両方に書いて、同じかをテストで見ていました)。
 
 ## check.sara
 
@@ -19,7 +44,7 @@ Core の型の検査の正本です。cotta の `stage0/ccheck.ml`(と、それ�
 
 ### 差分テスト
 
-cotta の `sh sara2c/tests/run.sh` の `[検査の差分]` が、cotta のテストのプログラムそれぞれについて、同じ Core とシグネチャをここと `ccheck.ml` の両方で検査し、結果が同じかを確かめます。`isara --check-data` が、Core、利用者のシグネチャ、構成子の表、`ccheck.ml` の結果を、ここの型のデータとして書き出します。テストは、このファイルの「---- 試し」の行から上だけを使います。
+cotta の `sh sara2c/tests/run.sh` の `[検査の差分]` が、cotta のテストのプログラムそれぞれについて、同じ Core とシグネチャをここと `ccheck.ml` の両方で検査し、結果が同じかを確かめます。`isara --check-data` が、Core、利用者のシグネチャ、構成子の表、`ccheck.ml` の結果を、ここの型のデータとして書き出します。型と当てはめ(単一化、下のレーン、枝の結果のまとめ方)は `ty.sara` に分けてあり、sara2core の型の検査と共有します。手で組んだ小さい試しは `tests/check.sara` です。
 
 2026-12-10 の時点で、52 のプログラムで同じでした。うち 10 は、検査で見つかるもの(型が合わない、型の違う値を比べる、関数を比べる、束を開く数、< で比べる型、成分の番号、シグネチャが要る)です。
 
@@ -30,7 +55,3 @@ cotta の `sh sara2c/tests/run.sh` の `[検査の差分]` が、cotta のテス
 - 下のレーンの並べ方と、同じ型かどうかを、写しは型を書いた文字列で決めます。ここは型の形で決めます。名前だけの型が並ぶふつうの場合は、同じ結果になります。
 - 束のラベルは持ちません(型が合うかには使わないため)。
 - 見つかったことの中身は、文面ではなく `Problem` の値です。写しの文面には型の名前が入りますが、ここでは種類だけです(sara に文字列をつなぐ演算がまだないため)。
-
-### Core の型の写し
-
-sara にはまだモジュールがないので、Core の型(`type Core` から `type Group` まで)は `eval/core_eval.sara` とここの両方に書いてあります。cotta のテスト(`[Core の型]`)が、2 つが同じかを確かめます。

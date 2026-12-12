@@ -1,0 +1,150 @@
+(* std.list: リストと「ない」の型。std だけに依存する(core を知らない)。
+
+   仕様(sara-lang の types-and-stdlib.md)に名前と形があるもの:
+     Opt、Res、Index、keep、drop、partition、oneOf?、any?、all?、at?
+   仕様にないもの(Core の正本と sara2core が使うので足した。名前は案):
+     length、reverse、find?、lookup?、zip、splitAt、only?、pair?
+
+   map、fold_left、fold_right は、いまは cotta の prelude.sara にある(どこにも書かずに使える)。
+   ++ は仕様にあるが、cotta にはまだない。
+
+   条件は「センサー」で渡す: A => u'B +| d'C。上に出たものが「合う」、下が「合わない」。
+   真偽の型は持たない(Core が真偽を持たないのと同じ考え)。 *)
+
+(* ---- 「ない」の型 ---- *)
+
+type Opt A := Present A +| Absent;
+type Res A E := Ok A +| Err E;
+
+(* ---- 条件で分ける ---- *)
+
+(* 合うものだけ、その上の中身を残す *)
+keep : (A => u'B +| d'C) => A* => B*;
+rec keep p := _ -> (:)? -> {
+  Up(h | t) |-> h -> p -> { Up(b) |-> (b | t -> keep p) -> (:) ; Down |-> t -> keep p } ;
+  Down |-> <>
+};
+
+(* 合わないものだけ、その下の中身を残す *)
+drop : (A => u'B +| d'C) => A* => C*;
+rec drop p := _ -> (:)? -> {
+  Up(h | t) |-> h -> p -> { Up |-> t -> drop p ; Down(c) |-> (c | t -> drop p) -> (:) } ;
+  Down |-> <>
+};
+
+(* 1 回だけ調べて、両方に分ける。どちらも元の順のまま *)
+partition : (A => u'B +| d'C) => A* => ( kept: B* | dropped: C* );
+rec partition p := _ -> (:)? -> {
+  Up(h | t) |-> t -> partition p -> (ks | ds) |-> h -> p -> {
+    Up(b) |-> ((b | ks) -> (:) | ds) ;
+    Down(c) |-> (ks | (c | ds) -> (:))
+  } ;
+  Down |-> (<> | <>)
+};
+
+(* 最初に合ったものの、上の中身。なければ d'() *)
+find? : (A => u'B +| d'C) => A* => u'B +| d'();
+rec find? p := _ -> (:)? -> {
+  Up(h | t) |-> h -> p -> { Up(b) |-> b -> inU ; Down |-> t -> find? p } ;
+  Down |-> () -> inD
+};
+
+(* x が xs の中にあれば上、なければ下。どちらも x を運ぶ *)
+oneOf? : A* => A => u'A +| d'A;
+rec oneOf? xs := _ -> x |-> xs -> (:)? -> {
+  Up(h | t) |-> { (h = x)? -> x -> inU ; else -> x -> oneOf? t } ;
+  Down |-> x -> inD
+};
+
+(* センサーの列を、1 つの値に全部かける。全部が上なら上 *)
+all? : (A => u'A +| d'A)* => A => u'A +| d'A;
+rec all? ps := _ -> x |-> ps -> (:)? -> {
+  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> all? rest ; Down(y) |-> y -> inD } ;
+  Down |-> x -> inU
+};
+
+(* どれか 1 つが上なら上 *)
+any? : (A => u'A +| d'A)* => A => u'A +| d'A;
+rec any? ps := _ -> x |-> ps -> (:)? -> {
+  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> inU ; Down(y) |-> y -> any? rest } ;
+  Down |-> x -> inD
+};
+
+(* ---- 位置 ---- *)
+
+(* 仕様では Index.of が Int を Index にする(+1 は FromStart 0、-1 は FromEnd 0、0 は Invalid)。
+   cotta の stage0 はまだ . の付いた名前を定義できないので、いまは indexOf と書く *)
+type Index := FromStart Int +| FromEnd Int +| Invalid;
+
+indexOf : Int => Index;
+indexOf := _ -> i |-> {
+  (0 < i)? -> i - 1 -> Index.FromStart ;
+  (i < 0)? -> 0 - i - 1 -> Index.FromEnd ;
+  else -> () -> Index.Invalid
+};
+
+length : A* => Int;
+rec length := _ -> (:)? -> { Up(h | t) |-> (t -> length) + 1 ; Down |-> 0 };
+
+(* 先頭から数えて k 番目(0 始まり) *)
+atFront? : Int => A* => u'A +| d'();
+rec atFront? k := _ -> (:)? -> {
+  Up(h | t) |-> { (k = 0)? -> h -> inU ; else -> t -> atFront? (k - 1) } ;
+  Down |-> () -> inD
+};
+
+at? : Index => A* => u'A +| d'();
+at? i := _ -> xs |-> i -> {
+  FromStart(k) |-> xs -> atFront? k ;
+  FromEnd(k) |-> xs -> atFront? ((xs -> length) - k - 1) ;
+  Invalid |-> () -> inD
+};
+
+(* ---- 形を変える ---- *)
+
+revOnto : A* => A* => A*;
+rec revOnto acc := _ -> (:)? -> { Up(h | t) |-> t -> revOnto ((h | acc) -> (:)) ; Down |-> acc };
+
+reverse : A* => A*;
+reverse := _ -> revOnto <>;
+
+(* 2 つを並べて組にする: xs -> zip ys は (x | y) の列。長いほうの余りは捨てる *)
+zip : B* => A* => (A | B)*;
+rec zip ys := _ -> xs |-> xs -> (:)? -> {
+  Up(x | xr) |-> ys -> (:)? -> { Up(y | yr) |-> ((x | y) | xr -> zip yr) -> (:) ; Down |-> <> } ;
+  Down |-> <>
+};
+
+(* 先頭から n 個と、その残り *)
+splitAt : Int => A* => (A* | A*);
+rec splitAt n := _ -> (:)? -> {
+  Up(h | t) |-> { (n = 0)? -> (<> | (h | t) -> (:)) ;
+                  else -> t -> splitAt (n - 1) -> (a | b) |-> ((h | a) -> (:) | b) } ;
+  Down |-> (<> | <>)
+};
+
+(* ちょうど 1 つ *)
+only? : A* => u'A +| d'();
+only? := _ -> (:)? -> {
+  Up(a | r) |-> r -> (:)? -> { Up(b | more) |-> () -> inD ; Down |-> a -> inU } ;
+  Down |-> () -> inD
+};
+
+(* ちょうど 2 つ *)
+pair? : A* => u'(A | A) +| d'();
+pair? := _ -> (:)? -> {
+  Up(a | r) |-> r -> (:)? -> {
+    Up(b | rest) |-> rest -> (:)? -> { Up(x | more) |-> () -> inD ; Down |-> (a | b) -> inU } ;
+    Down |-> () -> inD
+  } ;
+  Down |-> () -> inD
+};
+
+(* ---- 表(組のリスト) ---- *)
+
+(* キーが k の最初の値 *)
+lookup? : K => (K | V)* => u'V +| d'();
+rec lookup? k := _ -> (:)? -> {
+  Up(p | rest) |-> p -> (k2 | v) |-> { (k2 = k)? -> v -> inU ; else -> rest -> lookup? k } ;
+  Down |-> () -> inD
+};

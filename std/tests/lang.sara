@@ -1,0 +1,11 @@
+(* 出力: main = (テキスト "おはよう" | ("ja" | Present "Jpan" | Absent ()) | Fork <<One (<(0 | 3)> | "お")>, <One (<(0 | 3)> | "尾")>>) *)
+use std.lang;
+
+(* std.lang は use で読む。言語の型は std の Opt を使う。構成子は、stage0 ではまだ位置から決まらないので、型を明示する *)
+tag : LangTag;
+tag := ("ja" | "Jpan" -> Opt.Present | () -> Opt.Absent);
+
+step : Step Str;
+step := <<(<(0 | 3)> | "お") -> Step.One>, <(<(0 | 3)> | "尾") -> Step.One>> -> Step.Fork;
+
+main := ("おはよう" -> 素材.テキスト | tag | step);

@@ -3,7 +3,8 @@
 Core を実行するもの(core eval)を、sara で書いた正本です。`core/` の隣に、役目の名前で置いています。
 
 - `core_eval.sara`: Core のインタプリタ。cotta の `stage0/core.ml` の評価器は、これを OCaml に手で移した写しです。
-- cotta の `sara2c/tests/core_eval.sara` は、このファイルの写しです。cotta のテスト(`sh sara2c/tests/run.sh`)は、隣に saralib-std があると、2 つが同じかを確かめます。
+- Core の形は `core/types.sara` にあり、先頭の `use core.types;` で読みます。
+- cotta の `sara2c/tests/core_eval.sara` は、このファイルの写しです。saralib なしでも動くよう、`use core.types;` の行を `core/types.sara` の中身に置き換えてあります(cotta の `sh sara2c/tests/copy_core_eval.sh` で作ります)。cotta のテスト(`sh sara2c/tests/run.sh`)は、隣に saralib-std があると、2 つが同じかを確かめます。
 
 変えるときは、いつもここを先に変えて、それから cotta の写し(テストの写しと `core.ml`)を直します。
 

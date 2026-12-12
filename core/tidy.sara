@@ -1,0 +1,300 @@
+(* sara2core の「そろえる」段: 形と名前だけでわかるエラーを出す。use core.tidy; で読む。
+   仕様(compiler-architecture.md)の 2 段目。いまは字句と構文が Decl を直接作るので、表記の違いを消す仕事はなく、
+   ここでは型を見ずにわかる名前の規則だけを確かめる。
+   - 名前は使われるより上で定義する。rec のない定義は自分を呼べない(仕様の言語仕様の rec の節)
+   - rec a : 型 and b : 型; の組: 仲間の定義に rec を付けない、全員を定義する、全員そろうまで組の外から使わない
+   - 構成子の名前と別名は、定義、引数、受ける名前に使えない。std' で始まる名前は使えない
+   - 同じ名前を 2 度定義しない。同じ型を 2 度宣言しない。同じ型の中や別名と、構成子の名前を重ねない
+   シグネチャだけあって定義のない名前は、Core の関数(concat など)とみなす。eachLane も、どこでも使える *)
+use core.syntax;
+use core.truth;
+use core.ty;
+
+type SyntaxErr := SyntaxErr (Str | Int);
+
+(* ここまでに定義した名前 | 組の仲間で、まだそろっていない名前 | Core の関数 | 構成子 | 構成子の別名 | 型の名前 | 組(仲間 | 定義した仲間) *)
+type Seen := Seen ( Str* | Str* | Str* | Str* | Str* | Str* | (Str* | Str*)* );
+
+oops : Int => Str => u'A +| d'SyntaxErr;
+oops at := _ -> m |-> (m | at) -> SyntaxErr.SyntaxErr -> inD;
+
+exprAt : Expr Span => Int;
+exprAt := _ -> (sp | n) |-> sp -> (a | b) |-> a;
+
+seenScope : Seen => Str*;
+seenScope := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> sc };
+seenWaiting : Seen => Str*;
+seenWaiting := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> wt };
+seenPrims : Seen => Str*;
+seenPrims := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> pr };
+seenCtors : Seen => Str*;
+seenCtors := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> cs };
+seenNicks : Seen => Str*;
+seenNicks := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> ns };
+seenSums : Seen => Str*;
+seenSums := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> ts };
+seenGroups : Seen => (Str* | Str*)*;
+seenGroups := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> gs };
+
+defined : Str* => Seen => Seen;
+defined xs := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (xs -> appendTo sc | wt | pr | cs | ns | ts | gs) -> Seen.Seen };
+withGroups : (Str* | Str*)* => Seen => Seen;
+withGroups g := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (sc | wt | pr | cs | ns | ts | g) -> Seen.Seen };
+withWaiting : Str* => Seen => Seen;
+withWaiting w := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (sc | w | pr | cs | ns | ts | gs) -> Seen.Seen };
+addCtors : Str* => Seen => Seen;
+addCtors xs := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (sc | wt | pr | xs -> appendTo cs | ns | ts | gs) -> Seen.Seen };
+addNick : Str => Seen => Seen;
+addNick x := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (sc | wt | pr | cs | x -> consTo ns | ts | gs) -> Seen.Seen };
+addSum : Str => Seen => Seen;
+addSum x := _ -> { Seen(sc | wt | pr | cs | ns | ts | gs) |-> (sc | wt | pr | cs | ns | x -> consTo ts | gs) -> Seen.Seen };
+
+isStrT : Str => Str => Truth;
+isStrT a := _ -> b |-> { (a = b)? -> yes ; else -> no };
+
+memberOf : Str* => Str => Truth;
+memberOf xs := _ -> x |-> xs -> member x;
+
+(* 組は、最初の仲間の名前で見分ける *)
+sameGroup : Str* => Str* => Truth;
+sameGroup a := _ -> b |-> a -> (:)? -> { Up(h | t) |-> b -> member h ; Down |-> no };
+
+(* 構成子の名前か、その別名 *)
+isCtorish : Str => Seen => Truth;
+isCtorish x := _ -> s |-> <s -> seenCtors -> member x, s -> seenNicks -> member x> -> anyOf;
+
+startsStd : Str => Truth;
+startsStd := _ -> (_ | (0 | 4)) -> sliceSpan? -> { Up(p) |-> { (p = "std'")? -> yes ; else -> no } ; Down |-> no };
+
+(* 定義、引数、受ける名前に使える名前か *)
+nameOk? : Seen => Int => Str => u'() +| d'SyntaxErr;
+nameOk? s at := _ -> x |-> s -> isCtorish x -> {
+  Yes |-> f"「{x}」は標準の構成子の名前です(名前には使えません)" -> oops at ;
+  No |-> x -> startsStd -> {
+    Yes |-> f"「{x}」は標準が使う名前です(std' で始まる名前は使えません)" -> oops at ;
+    No |-> () -> inU
+  }
+};
+
+rec namesOk? : Seen => Int => Str* => u'() +| d'SyntaxErr;
+rec namesOk? s at := _ -> (:)? -> {
+  Up(x | rest) |-> x -> nameOk? s at -> { Up |-> rest -> namesOk? s at ; Down(e) |-> e -> inD } ;
+  Down |-> () -> inU
+};
+
+(* 名前を使えるか *)
+useOk? : Seen => Str* => Int => Str => u'() +| d'SyntaxErr;
+useOk? s locals at := _ -> x |-> <x -> isStrT "_", locals -> member x, s -> seenScope -> member x, s -> seenPrims -> member x, s -> seenCtors -> member x> -> anyOf -> {
+  Yes |-> () -> inU ;
+  No |-> s -> seenWaiting -> member x -> {
+    Yes |-> f"{x} は rec の組の仲間です。組の外からは、組の全員を定義するまで使えません" -> oops at ;
+    No |-> f"{x} はまだ定義されていません" -> oops at
+  }
+};
+
+(* パターンが受ける名前 *)
+rec patNames : Pat => Str*;
+rec patNames := _ -> { Pat(n | m | inner) |-> inner -> { PNone |-> <> ; PNames(xs) |-> xs ; PSub(p) |-> p -> patNames } };
+
+(* 式の中の名前を確かめる *)
+rec walk? : Seen => Str* => Expr Span => u'() +| d'SyntaxErr
+and walkAll? : Seen => Str* => (Expr Span)* => u'() +| d'SyntaxErr
+and walkArms? : Seen => Str* => (Pat | Expr Span)* => u'() +| d'SyntaxErr
+and walkGuards? : Seen => Str* => (Expr Span | Expr Span)* => u'() +| d'SyntaxErr;
+
+walk? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
+  EVar(x) |-> x -> useOk? s ls at ;
+  EProj(i | t) |-> t -> walk? s ls ;
+  EApp(f | a) |-> <f, a> -> walkAll? s ls ;
+  ETuple(xs) |-> xs -> walkAll? s ls ;
+  EList(xs) |-> xs -> walkAll? s ls ;
+  EInterpol(xs) |-> xs -> walkAll? s ls ;
+  EBox(b) |-> b -> walk? s ls ;
+  ESensorCond(c) |-> c -> walk? s ls ;
+  EBranchGuard(gs | fb) |-> gs -> walkGuards? s ls -> { Up |-> fb -> walk? s ls ; Down(m) |-> m -> inD } ;
+  EOp(o | l | r) |-> <l, r> -> walkAll? s ls ;
+  EPipe(l | r) |-> <l, r> -> walkAll? s ls ;
+  ETry(l | r) |-> <l, r> -> walkAll? s ls ;
+  ERecv(xs | b) |-> xs -> namesOk? s at -> { Up |-> b -> walk? s (xs -> appendTo ls) ; Down(m) |-> m -> inD } ;
+  EFnBox(b) |-> b -> walk? s ls ;
+  EBranch(as | fb) |-> as -> walkArms? s ls -> {
+    Up |-> fb -> { Present(b) |-> b -> walk? s ls ; Absent |-> () -> inU } ;
+    Down(m) |-> m -> inD
+  } ;
+  else |-> () -> inU
+};
+
+walkAll? s ls := _ -> (:)? -> {
+  Up(e | rest) |-> e -> walk? s ls -> { Up |-> rest -> walkAll? s ls ; Down(m) |-> m -> inD } ;
+  Down |-> () -> inU
+};
+
+walkArms? s ls := _ -> (:)? -> {
+  Up(a | rest) |-> a -> (p | b) |-> b -> exprAt -> at |-> p -> patNames -> xs |-> xs -> namesOk? s at -> {
+    Up |-> b -> walk? s (xs -> appendTo ls) -> { Up |-> rest -> walkArms? s ls ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down |-> () -> inU
+};
+
+walkGuards? s ls := _ -> (:)? -> {
+  Up(g | rest) |-> g -> (c | b) |-> <c, b> -> walkAll? s ls -> { Up |-> rest -> walkGuards? s ls ; Down(m) |-> m -> inD } ;
+  Down |-> () -> inU
+};
+
+(* ---- 宣言を上から順に ---- *)
+
+(* 構成子の別名の定義(色.Red のように、型を書いた構成子だけの定義。裸の Red は位置で決まるので別名にならない) *)
+isNickDef : Seen => Str* => Expr Span => Truth;
+isNickDef s ps := _ -> e |-> ps -> (:)? -> {
+  Up(p | more) |-> no ;
+  Down |-> e -> (sp | n) |-> n -> { EQual(t | x) |-> yes ; else |-> no }
+};
+
+fstOf : (Str | TypeExpr) => Str;
+fstOf := _ -> (a | b) |-> a;
+
+(* 和の構成子の名前(u'A +| d'B の別名は構成子を作らない) *)
+ctorNamesOf : TypeExpr => Str*;
+ctorNamesOf := _ -> {
+  TySum(xs) |-> xs -> (:)? -> {
+    Up(h | t) |-> h -> (n | te) |-> <n -> isStrT "u'", n -> isStrT "d'"> -> anyOf -> { Yes |-> <> ; No |-> xs -> map fstOf } ;
+    Down |-> <>
+  } ;
+  else |-> <>
+};
+
+(* 型の宣言。構成子は、同じ型の中と別名とは重ならない(別の型となら同じ名前でよい) *)
+rec ctorsOk? : Seen => Str* => Str* => u'() +| d'SyntaxErr;
+rec ctorsOk? s mine := _ -> (:)? -> {
+  Up(c | rest) |-> <mine -> member c, s -> seenNicks -> member c> -> anyOf -> {
+    Yes |-> f"{c} は定義済みの構成子です" -> oops 0 ;
+    No |-> rest -> ctorsOk? s (c -> consTo mine)
+  } ;
+  Down |-> () -> inU
+};
+
+tidyType? : Str => TypeExpr => Seen => u'Seen +| d'SyntaxErr;
+tidyType? n body := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
+  Up(c | more) |-> s -> seenSums -> member n -> {
+    Yes |-> f"{n} は定義済みの型です" -> oops 0 ;
+    No |-> cs -> ctorsOk? s <> -> { Up |-> s -> addSum n -> addCtors cs -> inU ; Down(m) |-> m -> inD }
+  } ;
+  Down |-> s -> inU
+};
+
+(* 名前 n が入っている組 *)
+groupOf : Str => (Str* | Str*)* => u'(Str* | Str*) +| d'();
+rec groupOf n := _ -> (:)? -> {
+  Up(g | rest) |-> g -> (ms | got) |-> ms -> member n -> { Yes |-> g -> inU ; No |-> rest -> groupOf n } ;
+  Down |-> () -> inD
+};
+
+replaceGroup : (Str* | Str*) => (Str* | Str*) => (Str* | Str*) => (Str* | Str*);
+replaceGroup old new := _ -> g |-> old -> (mo | go) |-> g -> (mg | gg) |-> mg -> sameGroup mo -> { Yes |-> new ; No |-> g };
+
+keepGroups : Str* => (Str* | Str*)* => (Str* | Str*)*;
+rec keepGroups ms := _ -> (:)? -> {
+  Up(g | rest) |-> g -> (a | b) |-> a -> sameGroup ms -> { Yes |-> rest -> keepGroups ms ; No |-> (g | rest -> keepGroups ms) -> (:) } ;
+  Down |-> <>
+};
+
+dropAll : Str* => Str* => Str*;
+rec dropAll ms := _ -> (:)? -> {
+  Up(x | rest) |-> ms -> member x -> { Yes |-> rest -> dropAll ms ; No |-> (x | rest -> dropAll ms) -> (:) } ;
+  Down |-> <>
+};
+
+(* 組 g の仲間 n を定義した。全員そろえば組を外し、全員を名前に足す *)
+gotMember : Str => (Str* | Str*) => Seen => Seen;
+gotMember n g := _ -> s |-> g -> (ms | got) |-> (ms | n -> consTo got) -> g2 |->
+  s -> seenGroups -> map (replaceGroup g g2) -> gs2 |-> s -> withGroups gs2 -> s2 |->
+  ms -> allBy (memberOf (n -> consTo got)) -> {
+    Yes |-> s2 -> withGroups (gs2 -> keepGroups ms) -> withWaiting (s2 -> seenWaiting -> dropAll ms) -> defined ms ;
+    No |-> s2
+  };
+
+(* 定義 1 つ *)
+tidyDef? : Str => Truth => Str* => Expr Span => Seen => u'Seen +| d'SyntaxErr;
+tidyDef? n r ps body := _ -> s |-> body -> exprAt -> at |-> body -> isNickDef s ps -> {
+  Yes |-> s -> isCtorish n -> {
+    Yes |-> f"{n} は定義済みの構成子です" -> oops at ;
+    No |-> body -> walk? s <> -> { Up |-> s -> addNick n -> defined <n> -> inU ; Down(m) |-> m -> inD }
+  } ;
+  No |-> (n | ps) -> (:) -> namesOk? s at -> {
+    Up |-> s -> seenScope -> member n -> {
+      Yes |-> f"{n} は定義済みです" -> oops at ;
+      No |-> s -> seenGroups -> groupOf n -> {
+        Up(g) |-> g -> (ms | got) |-> r -> {
+          Yes |-> f"{n} は rec の組で宣言してあります。定義には rec を付けません" -> oops at ;
+          No |-> got -> member n -> {
+            Yes |-> f"{n} は定義済みです" -> oops at ;
+            No |-> body -> walk? (s -> defined ms) ps -> { Up |-> s -> gotMember n g -> inU ; Down(m) |-> m -> inD }
+          }
+        } ;
+        Down |-> r -> { Yes |-> s -> defined <n> ; No |-> s } -> inner |-> body -> walk? inner ps -> {
+          Up |-> s -> defined <n> -> inU ;
+          Down(m) |-> m -> inD
+        }
+      }
+    } ;
+    Down(m) |-> m -> inD
+  }
+};
+
+firstTaken : Seen => Str* => u'Str +| d'();
+rec firstTaken s := _ -> (:)? -> {
+  Up(x | rest) |-> <s -> seenScope -> member x, s -> seenWaiting -> member x> -> anyOf -> { Yes |-> x -> inU ; No |-> rest -> firstTaken s } ;
+  Down |-> () -> inD
+};
+
+(* rec a : 型 and b : 型; の組の宣言(1 人なら組ではない) *)
+groupDecl? : Str* => Seen => u'Seen +| d'SyntaxErr;
+groupDecl? ms := _ -> s |-> ms -> count -> k |-> {
+  (k < 2)? -> s -> inU ;
+  else -> ms -> firstTaken s -> {
+    Up(x) |-> f"{x} は定義済みです" -> oops 0 ;
+    Down |-> s -> withGroups ((ms | <>) -> consTo (s -> seenGroups)) -> withWaiting (ms -> appendTo (s -> seenWaiting)) -> inU
+  }
+};
+
+rec decls? : (Decl Span)* => Seen => u'Seen +| d'SyntaxErr;
+rec decls? ds := _ -> s |-> ds -> (:)? -> {
+  Up(d | rest) |-> d -> {
+    DType(n | ps | body) |-> s -> tidyType? n body ;
+    DDef(n | r | ps | body) |-> s -> tidyDef? n r ps body ;
+    DRecGroup(ms) |-> s -> groupDecl? ms ;
+    else |-> s -> inU
+  } -> { Up(s2) |-> s2 -> decls? rest ; Down(m) |-> m -> inD } ;
+  Down |-> s -> inU
+};
+
+(* シグネチャだけあって定義のない名前 *)
+sigNames : (Decl Span)* => Str*;
+rec sigNames := _ -> (:)? -> {
+  Up(d | rest) |-> d -> { DSig(n | t) |-> (n | rest -> sigNames) -> (:) ; else |-> rest -> sigNames } ;
+  Down |-> <>
+};
+defNames : (Decl Span)* => Str*;
+rec defNames := _ -> (:)? -> {
+  Up(d | rest) |-> d -> { DDef(n | r | ps | b) |-> (n | rest -> defNames) -> (:) ; else |-> rest -> defNames } ;
+  Down |-> <>
+};
+
+(* 組の仲間で、定義のないもの *)
+missingOf : (Str* | Str*)* => u'Str* +| d'();
+missingOf := _ -> (:)? -> {
+  Up(g | rest) |-> g -> (ms | got) |-> ms -> dropAll got -> inU ;
+  Down |-> () -> inD
+};
+
+(* そろえる: 宣言の並び(std と preludeSrc を前に並べたもの)を確かめて、そのまま返す *)
+tidy? : (Decl Span)* => u'(Decl Span)* +| d'SyntaxErr;
+tidy? := _ -> ds |-> ds -> sigNames -> dropAll (ds -> defNames) -> appendTo <"eachLane"> -> prims |->
+  (<> | <> | prims | <> | <> | <> | <>) -> Seen.Seen -> decls? ds -> {
+    Up(s) |-> s -> seenGroups -> missingOf -> {
+      Up(miss) |-> miss -> join "、" -> m |-> f"{m} の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)" -> oops 0 ;
+      Down |-> ds -> inU
+    } ;
+    Down(m) |-> m -> inD
+  };

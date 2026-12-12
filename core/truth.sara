@@ -1,0 +1,35 @@
+(* 成り立つか、成り立たないか。std には真偽の型がない(条件は値ではなくテストやセンサーで書く)ので、
+   core の中で「調べた結果」を値として持ち回るときに使う。core/lex.sara と core/ty.sara が使う。 *)
+
+type Truth := Yes +| No;
+
+yes := () -> Truth.Yes;
+no := () -> Truth.No;
+
+notT : Truth => Truth;
+notT := _ -> { Yes |-> no ; No |-> yes };
+
+(* どれかが Yes か *)
+anyOf : Truth* => Truth;
+rec anyOf := _ -> (:)? -> { Up(t | rest) |-> t -> { Yes |-> yes ; No |-> rest -> anyOf } ; Down |-> no };
+
+(* どれも Yes か *)
+allOf : Truth* => Truth;
+rec allOf := _ -> (:)? -> { Up(t | rest) |-> t -> { Yes |-> rest -> allOf ; No |-> no } ; Down |-> yes };
+
+both : Truth => Truth => Truth;
+both a := _ -> { Yes |-> a ; No |-> no };
+
+(* f が Yes になるものがあるか *)
+anyBy : (A => Truth) => A* => Truth;
+rec anyBy f := _ -> (:)? -> {
+  Up(h | t) |-> h -> f -> { Yes |-> yes ; No |-> t -> anyBy f } ;
+  Down |-> no
+};
+
+(* どれも f が Yes になるか *)
+allBy : (A => Truth) => A* => Truth;
+rec allBy f := _ -> (:)? -> {
+  Up(h | t) |-> h -> f -> { Yes |-> t -> allBy f ; No |-> no } ;
+  Down |-> yes
+};

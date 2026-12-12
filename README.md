@@ -10,8 +10,18 @@
 |---|---|
 | `std/` | the standard library (like `racket/base`) |
 | `std/lang/` | types for handling languages |
-| `core/` | the definition and checking of Core, the small language sara is lowered to |
+| `core/` | Core, the small language sara is lowered to (its definition and checker), and the sara front end written in sara: reading (`core.lex`, `core.parse`), name checks (`core.tidy`) and the type check (`core.typing`) |
 | `eval/` | the evaluator for Core |
+
+## Use
+
+Files directly under `std/` are always there; anything else is pulled in with `use` at the top of a file (`use std.lang;`).
+cotta finds this repository through the `SARALIB` environment variable:
+
+```bash
+export SARALIB=path/to/saralib-std
+path/to/cotta/_build/default/stage0/isara.exe prog.sara
+```
 
 ## Two kinds of arrows
 
