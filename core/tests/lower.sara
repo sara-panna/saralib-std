@@ -1,0 +1,58 @@
+(* 出力: main = <"(7 | 3 | -3)", "(\"緑\" | \"ほか\")", "6", "((2 | 3) | <2, 3>)", "([1.1 2] | [1.2 \"零\"])", "(<\"a\", \"b\", \"c\"> | \"x3y\")", "(5 | 0 | 4)"> *)
+(* core.lower: 小さいプログラムを Core に下ろして、eval.core_eval で走らせる(std なし、標準の先頭 preludeSrc だけ) *)
+use core.parse;
+use core.tidy;
+use core.typing;
+use core.lower;
+use eval.core_eval;
+
+ks : Str*;
+ks := <"Up", "Down", "Red", "Green", "Blue">;
+
+(* 走らせた値を、さらりの書き方に近い形で *)
+rec shown : Value => Str
+and shownAll : Value* => Str*;
+shown := _ -> {
+  VInt(n) |-> n -> showInt ;
+  VStr(s) |-> <"\"", s, "\""> -> concat ;
+  VChar(n) |-> <"'", n -> showInt, "'"> -> concat ;
+  VTuple(vs) |-> <"(", vs -> shownAll -> join " | ", ")"> -> concat ;
+  VList(vs) |-> <"<", vs -> shownAll -> join ", ", ">"> -> concat ;
+  VInject(s | t | v) |-> <"[", s -> showInt, ".", t -> showInt, " ", v -> shown, "]"> -> concat ;
+  VFun(x | b | e) |-> "fn"
+};
+shownAll := _ -> (:)? -> { Up(v | rest) |-> (v -> shown | rest -> shownAll) -> (:) ; Down |-> <> };
+
+lowered : Str => Str;
+lowered := _ -> lex? -> {
+  Up(ts) |-> ts -> parse? ks -> {
+    Up(ds0) |-> ds0 -> tidy? -> {
+      Up(ds) |-> ds -> typeCheck? -> {
+        Up(nts) |-> ds -> lowerProgram nts -> run? 10000 -> { Up(v) |-> v -> shown ; Down(f) |-> "止まった" } ;
+        Down(TypeErr(m | i)) |-> m
+      } ;
+      Down(SyntaxErr(m | i)) |-> m
+    } ;
+    Down(ParseErr(m | i)) |-> m
+  } ;
+  Down(LexErr(m | i)) |-> m
+};
+
+go : Str => Str;
+go := _ -> src |-> <preludeSrc, src> -> join "\n" -> lowered;
+
+(* 先頭に core の印を置いて読む(% の名前と uncons の形が書ける) *)
+goCore : Str => Str;
+goCore := _ -> src |-> <"(*# core #*)", preludeSrc, src> -> join "\n" -> lowered;
+
+色 : Str;
+色 := "type 色 := Red +| Green Int +| Blue;\n";
+
+main := <
+  "f : Int => Int;\nf := _ -> x |-> x * 2 + 1;\nmain := (3 -> f | 7 / 2 | 2 - 5);",
+  <色, "name : 色 => Str;\nname := _ -> { Green(n) |-> \"緑\" ; else |-> \"ほか\" };\nmain := (色.Green 3 -> name | () -> 色.Blue -> name);"> -> concat,
+  "add : (Int | Int) => Int;\nadd := _ -> (a | b) |-> a + b;\nsum : Int* => Int;\nsum := _ -> fold_left 0 add;\nmain := <1, 2, 3> -> sum;",
+  "inc : Int => Int;\ninc := _ -> x |-> x + 1;\nmain := ((1 | 2) -> eachLane inc | <1, 2> -> map inc);",
+  "half? : Int => u'Int +| d'Str;\nhalf? := _ -> { (_ = 0)? -> \"零\" -> inD ; else -> _ / 2 -> inU };\nq : Int => u'Int +| d'Str;\nq := _ -> half? ->? half?;\nmain := (8 -> q | 0 -> q);",
+  "n : Str;\nn := \"3\";\nmain := (<\"a\", \"b\"> ++ <\"c\"> | f\"x{n}y\");"
+> -> map go -> appendTo <"hd : Int* => Int;\nhd := fn [ xs |-> xs -> uncons ( fn [ p |-> p.1 ] | fn [ () |-> 0 ] ) ];\n%a := 4;\nmain := (<5, 6> -> hd | <> -> hd | %a);" -> goCore>;

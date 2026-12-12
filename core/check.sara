@@ -161,10 +161,10 @@ type Item := Same (Ty | Ty)                      (* 同じ型 *)
 
 (* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表、
    それまでの定義で決まった当てはめ(集めるときに、型の形を見るために使う。書き換えない) *)
-type Scope := Scope ((Str | Ty)* | (Str | Ty)* | Ctor* | Subst);
+type CheckScope := CheckScope ((Str | Ty)* | (Str | Ty)* | Ctor* | Subst);
 
-withLocal : Str => Ty => Scope => Scope;
-withLocal x t := _ -> { Scope(ls | ks | cs | st) |-> ((x | t) -> consTo ls | ks | cs | st) -> Scope.Scope };
+withLocal : Str => Ty => CheckScope => CheckScope;
+withLocal x t := _ -> { CheckScope(ls | ks | cs | st) |-> ((x | t) -> consTo ls | ks | cs | st) -> CheckScope.CheckScope };
 
 zipNames : Str* => Ty* => (Str | Ty)*;
 rec zipNames xs := _ -> ts |-> xs -> (:)? -> {
@@ -172,14 +172,14 @@ rec zipNames xs := _ -> ts |-> xs -> (:)? -> {
   Down |-> <>
 };
 
-withLocals : Str* => Ty* => Scope => Scope;
-withLocals xs ts := _ -> { Scope(ls | ks | cs | st) |-> (ts -> zipNames xs -> appendTo ls | ks | cs | st) -> Scope.Scope };
+withLocals : Str* => Ty* => CheckScope => CheckScope;
+withLocals xs ts := _ -> { CheckScope(ls | ks | cs | st) |-> (ts -> zipNames xs -> appendTo ls | ks | cs | st) -> CheckScope.CheckScope };
 
-ctorsOf : Scope => Ctor*;
-ctorsOf := _ -> { Scope(ls | ks | cs | st) |-> cs };
+ctorsOf : CheckScope => Ctor*;
+ctorsOf := _ -> { CheckScope(ls | ks | cs | st) |-> cs };
 
-shapeOf : Scope => Ty => Ty;
-shapeOf sc := _ -> t |-> sc -> { Scope(ls | ks | cs | st) |-> t -> prune st };
+shapeOf : CheckScope => Ty => Ty;
+shapeOf sc := _ -> t |-> sc -> { CheckScope(ls | ks | cs | st) |-> t -> prune st };
 
 one1 : A => A*;
 one1 := _ -> x |-> <x>;
@@ -196,16 +196,16 @@ fail := _ -> Problem.Unknown -> Item.Fail -> one1;
 varsFor : Int => Int* => Str* => Ty*;
 rec varsFor k p := _ -> (:)? -> { Up(x | rest) |-> (p -> varAt k | rest -> varsFor (k - 1) p) -> (:) ; Down |-> <> };
 
-rec gather : Scope => Int* => Core => (Ty | Item*)
-and check : Scope => Ty => Int* => Core => Item*
-and gatherAll : Scope => Int => Int* => Core* => (Ty* | Item*)
-and listEach : Scope => Ty => Int => Int* => Core* => Item*
-and switchArms : Scope => Ty => Int => Int* => Arm* => (Ty* | Ty* | Ty* | Item*)
-and guardArms : Scope => Int => Int* => GArm* => (Ty* | Item*)
-and bindOf : Scope => Test => Int* => Core* => (Ty | Item*);
+rec gather : CheckScope => Int* => Core => (Ty | Item*)
+and check : CheckScope => Ty => Int* => Core => Item*
+and gatherAll : CheckScope => Int => Int* => Core* => (Ty* | Item*)
+and listEach : CheckScope => Ty => Int => Int* => Core* => Item*
+and switchArms : CheckScope => Ty => Int => Int* => Arm* => (Ty* | Ty* | Ty* | Item*)
+and guardArms : CheckScope => Int => Int* => GArm* => (Ty* | Item*)
+and bindOf : CheckScope => Test => Int* => Core* => (Ty | Item*);
 
 gather sc p := _ -> {
-  CVar(x) |-> sc -> { Scope(ls | ks | cs | st) |-> ls -> lookup x -> {
+  CVar(x) |-> sc -> { CheckScope(ls | ks | cs | st) |-> ls -> lookup x -> {
     Up(t) |-> (t | <>) ;
     Down |-> ks -> lookup x -> {
       Up(t) |-> (t -> instantiate 0 p | <>) ;
@@ -467,8 +467,8 @@ type Known := Known ((Str | Ty)* | Subst | Int);
 failAt : Str => Problem => u'Known +| d'Failure;
 failAt x := _ -> p |-> (x | p) -> Failure.Failure -> inD;
 
-topScope : Ctor* => (Str | Ty)* => Subst => Scope;
-topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> Scope.Scope;
+topScope : Ctor* => (Str | Ty)* => Subst => CheckScope;
+topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> CheckScope.CheckScope;
 
 checkDef? : Ctor* => (Str | Ty)* => Truth => Str => Core => Known => u'Known +| d'Failure;
 checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup x -> {
@@ -509,4 +509,4 @@ passed := _ -> kn |-> ();
 
 (* プログラムを検査する。cs は構成子の表、sigs は利用者のシグネチャ。見つかったら、最初のものを Down で *)
 checkProgram? : Ctor* => (Str | Ty)* => Group* => u'() +| d'Failure;
-checkProgram? cs sigs := _ -> checkGroups? cs sigs ((sigs | <> -> Subst.Subst | 1) -> Known.Known) ->? passed;
+checkProgram? cs sigs := _ -> checkGroups? cs sigs ((sigs | (<> | <>) -> Subst.Subst | 1) -> Known.Known) ->? passed;

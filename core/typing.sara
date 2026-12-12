@@ -8,7 +8,9 @@
    - 型変数は、木の中で生まれた場所(番号の並び)で名付ける(core/ty.sara の「場所」)。定義ごとに <d> から始める。
 
    いまできること(2026-12-12): 型が合わないプログラムを、最初の 1 か所で止める(TypeErr: 文面とバイトの位置)。
-   展開が使う解決先(枝の構成子、.Red、->? の lift/flat)を木に付けて返すのは、次の段で足す。
+   通ったプログラムには、展開(core.lower)が使う決めたことを Note の並びで返す: 構成子の和の番号とタグ(CtorAt)、
+   枝の腕が受ける構成子(ArmAt)、eachLane の束の幅(LanesAt)。どれも、書いた場所(バイトの位置)で引く。
+   Core を書き出した形(先頭に core の印があるファイル)の uncons ( fn [ … ] | fn [ … ] ) なども検査する。
 
    仕様がまだ決めていないところは、cotta の stage0 の読み方に合わせた:
    - 関数にはシグネチャが要る。シグネチャのない値の定義は、式から型を組み立てて下で使う。
@@ -29,7 +31,7 @@ type Nick := Nick (Str | Int | Int);
 
 (* 見える名前: 局所の名前(流れてくる値は "_")、定義の名前、構成子の表、構成子の別名、型の別名 *)
 (* 局所の名前、大域の名前、構成子、構成子の別名、型の別名、[ ] を書いた定義の設定の数 *)
-type Env := Env ((Str | Ty)* | (Str | Ty)* | Ctor* | Nick* | Alias* | (Str | Int)*);
+type TyEnv := TyEnv ((Str | Ty)* | (Str | Ty)* | Ctor* | Nick* | Alias* | (Str | Int)*);
 
 (* ---- 小さい部品 ---- *)
 
@@ -45,30 +47,30 @@ nodeIn := _ -> (sp | n) |-> n;
 endsWithQ : Str => Truth;
 endsWithQ := _ -> s |-> s -> lenBytes -> k |-> (s | (k - 1 | k)) -> sliceSpan? -> { Up(t) |-> t -> isStr "?" ; Down |-> no };
 
-localsOf : Env => (Str | Ty)*;
-localsOf := _ -> { Env(ls | gs | cs | ns | as | bs) |-> ls };
-globalsOf : Env => (Str | Ty)*;
-globalsOf := _ -> { Env(ls | gs | cs | ns | as | bs) |-> gs };
-ctorTable : Env => Ctor*;
-ctorTable := _ -> { Env(ls | gs | cs | ns | as | bs) |-> cs };
-nicksOf : Env => Nick*;
-nicksOf := _ -> { Env(ls | gs | cs | ns | as | bs) |-> ns };
-aliasesOf : Env => Alias*;
-aliasesOf := _ -> { Env(ls | gs | cs | ns | as | bs) |-> as };
-bracketsOf : Env => (Str | Int)*;
-bracketsOf := _ -> { Env(ls | gs | cs | ns | as | bs) |-> bs };
+localsOf : TyEnv => (Str | Ty)*;
+localsOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> ls };
+globalsOf : TyEnv => (Str | Ty)*;
+globalsOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> gs };
+ctorTable : TyEnv => Ctor*;
+ctorTable := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> cs };
+nicksOf : TyEnv => Nick*;
+nicksOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> ns };
+aliasesOf : TyEnv => Alias*;
+aliasesOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> as };
+bracketsOf : TyEnv => (Str | Int)*;
+bracketsOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> bs };
 
-bindLocal : Str => Ty => Env => Env;
-bindLocal x t := _ -> { Env(ls | gs | cs | ns | as | bs) |-> ((x | t) -> consTo ls | gs | cs | ns | as | bs) -> Env.Env };
+bindLocal : Str => Ty => TyEnv => TyEnv;
+bindLocal x t := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> ((x | t) -> consTo ls | gs | cs | ns | as | bs) -> TyEnv.TyEnv };
 
-bindLocals : Str* => Ty* => Env => Env;
+bindLocals : Str* => Ty* => TyEnv => TyEnv;
 rec bindLocals xs ts := _ -> env |-> xs -> (:)? -> {
   Up(x | xr) |-> ts -> (:)? -> { Up(t | tr) |-> env -> bindLocal x t -> bindLocals xr tr ; Down |-> env } ;
   Down |-> env
 };
 
 (* 流れてくる値 _ を t にする *)
-withInput : Ty => Env => Env;
+withInput : Ty => TyEnv => TyEnv;
 withInput t := _ -> bindLocal "_" t;
 
 dropName : Str => (Str | Ty)* => (Str | Ty)*;
@@ -78,15 +80,15 @@ rec dropName x := _ -> (:)? -> {
 };
 
 (* 流れてくる値をなくす([ ] の中、->? の後ろ) *)
-noInput : Env => Env;
-noInput := _ -> { Env(ls | gs | cs | ns | as | bs) |-> (ls -> dropName "_" | gs | cs | ns | as | bs) -> Env.Env };
+noInput : TyEnv => TyEnv;
+noInput := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> (ls -> dropName "_" | gs | cs | ns | as | bs) -> TyEnv.TyEnv };
 
-addGlobal : Str => Ty => Env => Env;
-addGlobal x t := _ -> { Env(ls | gs | cs | ns | as | bs) |-> (ls | (x | t) -> consTo gs | cs | ns | as | bs) -> Env.Env };
+addGlobal : Str => Ty => TyEnv => TyEnv;
+addGlobal x t := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> (ls | (x | t) -> consTo gs | cs | ns | as | bs) -> TyEnv.TyEnv };
 
-isLocal : Str => Env => Truth;
+isLocal : Str => TyEnv => Truth;
 isLocal x := _ -> localsOf -> lookup x -> { Up(t) |-> yes ; Down |-> no };
-isGlobal : Str => Env => Truth;
+isGlobal : Str => TyEnv => Truth;
 isGlobal x := _ -> globalsOf -> lookup x -> { Up(t) |-> yes ; Down |-> no };
 
 (* ---- 型を見せる(文面のため) ---- *)
@@ -182,7 +184,7 @@ rec substGen tb := _ -> {
 };
 
 emptySubst : Subst;
-emptySubst := <> -> Subst.Subst;
+emptySubst := (<> | <>) -> Subst.Subst;
 
 rec tyOf? : TyCx => TypeExpr => u'Ty +| d'Str
 and tysOf? : TyCx => TypeExpr* => u'Ty* +| d'Str
@@ -274,6 +276,10 @@ ctorLabel := _ -> { Ctor(s | t | sn | cn | sch) |-> cn };
 keyOf : Ctor => (Int | Int);
 keyOf := _ -> { Ctor(s | t | sn | cn | sch) |-> (s | t) };
 
+(* 構成子を決めた場所を残す(展開が読む) *)
+noteCtor : Int => Ctor => Subst => Subst;
+noteCtor at c := _ -> st |-> c -> keyOf -> (s | t) |-> st -> noted ((at | s | t) -> Note.CtorAt);
+
 nickNamed : Str => Nick* => u'Nick +| d'Missing;
 rec nickNamed x := _ -> (:)? -> {
   Up(k | rest) |-> k -> { Nick(n | s | t) |-> { (n = x)? -> k -> inU ; else -> rest -> nickNamed x } } ;
@@ -281,13 +287,13 @@ rec nickNamed x := _ -> (:)? -> {
 };
 
 (* 名前 x の構成子の候補。別名なら、その 1 つ *)
-candidatesOf : Str => Env => Ctor*;
+candidatesOf : Str => TyEnv => Ctor*;
 candidatesOf x := _ -> env |-> env -> nicksOf -> nickNamed x -> {
   Up(k) |-> k -> { Nick(n | s | t) |-> env -> ctorTable -> findCtor s t -> { Up(c) |-> <c> ; Down |-> <> } } ;
   Down |-> env -> ctorTable -> keepIf (ctorNameIs x)
 };
 
-isCtorName : Str => Env => Truth;
+isCtorName : Str => TyEnv => Truth;
 isCtorName x := _ -> candidatesOf x -> (:)? -> { Up(c | r) |-> yes ; Down |-> no };
 
 (* 構成子の型(中身 => 和)。場所 p の m 番目の付け替え *)
@@ -302,7 +308,7 @@ resultHead : Subst => Ty => u'Str +| d'();
 resultHead st := _ -> prune st -> { TFun(a | r) |-> r -> sumHead st ; else |-> () -> inD };
 
 (* 名前 x の構成子を決める。want は、期待する和の名前(わからなければ Down) *)
-pickCtor? : Str => (u'Str +| d'()) => Int => Env => u'Ctor +| d'TypeErr;
+pickCtor? : Str => (u'Str +| d'()) => Int => TyEnv => u'Ctor +| d'TypeErr;
 pickCtor? x want at := _ -> env |-> env -> candidatesOf x -> cs |-> want -> {
   Up(s) |-> cs -> keepIf (ctorSumIs s) -> one -> {
     Up(c) |-> c -> inU ;
@@ -318,7 +324,7 @@ pickCtor? x want at := _ -> env |-> env -> candidatesOf x -> cs |-> want -> {
 };
 
 (* 型を明示した構成子(色.Red) *)
-qualCtor? : Str => Str => Int => Env => u'Ctor +| d'TypeErr;
+qualCtor? : Str => Str => Int => TyEnv => u'Ctor +| d'TypeErr;
 qualCtor? tn x at := _ -> env |-> env -> ctorTable -> keepIf (ctorNameIs x) -> keepIf (ctorSumIs tn) -> one -> {
   Up(c) |-> c -> inU ;
   Down |-> f"{tn} に {x} はありません" -> errAt at
@@ -327,7 +333,7 @@ qualCtor? tn x at := _ -> env |-> env -> ctorTable -> keepIf (ctorNameIs x) -> k
 (* 構成子として読む式か(位置の型で決める名前): .Red、色.Red、局所でも定義でもない構成子の名前 *)
 type CtorRef := ByName Str +| ByDot Str +| ByType (Str | Str) +| NotCtor;
 
-ctorRef : Env => Expr Span => CtorRef;
+ctorRef : TyEnv => Expr Span => CtorRef;
 ctorRef env := _ -> nodeIn -> {
   EVar(x) |-> <env -> isLocal x, env -> isGlobal x> -> anyOf -> {
     Yes |-> () -> CtorRef.NotCtor ;
@@ -339,7 +345,7 @@ ctorRef env := _ -> nodeIn -> {
 };
 
 (* 構成子を、和の名前 want で決める *)
-ctorBy? : CtorRef => (u'Str +| d'()) => Int => Env => u'Ctor +| d'TypeErr;
+ctorBy? : CtorRef => (u'Str +| d'()) => Int => TyEnv => u'Ctor +| d'TypeErr;
 ctorBy? r want at := _ -> env |-> r -> {
   ByName(x) |-> env -> pickCtor? x want at ;
   ByDot(x) |-> want -> {
@@ -428,7 +434,7 @@ testOf : Str => Test;
 testOf := _ -> o |-> { (o = "=")? -> () -> Test.Eq ; else -> () -> Test.Lt };
 
 (* 束を開く: 受ける名前の数と、束の型 *)
-openAs? : Str* => Ty => Int => Env => Subst => u'(Env | Subst) +| d'TypeErr;
+openAs? : Str* => Ty => Int => TyEnv => Subst => u'(TyEnv | Subst) +| d'TypeErr;
 openAs? xs t at env := _ -> st |-> xs -> count -> k |-> { (k = 0)? -> st -> sameAt? at t unitTy -> { Up(s2) |-> (env | s2) -> inU ; Down(m) |-> m -> inD } ;
   (k = 1)? -> (env -> bindLocals xs <t> | st) -> inU ;
   else -> t -> prune st -> {
@@ -495,7 +501,7 @@ isHole : Expr Span => Truth;
 isHole := _ -> nodeIn -> { EHole |-> yes ; else |-> no };
 
 (* 頭が [ ] を書いた定義なら、その名前と設定の数と引数(引数や受けた名前で隠れていれば下) *)
-bracketOf : Env => (Expr Span)* => Expr Span => u'(Str | Int | (Expr Span)*) +| d'();
+bracketOf : TyEnv => (Expr Span)* => Expr Span => u'(Str | Int | (Expr Span)*) +| d'();
 bracketOf env acc := _ -> spineOf acc -> (h | args) |-> h -> nodeIn -> {
   EVar(g) |-> env -> isLocal g -> {
     Yes |-> () -> inD ;
@@ -506,7 +512,7 @@ bracketOf env acc := _ -> spineOf acc -> (h | args) |-> h -> nodeIn -> {
 
 (* f a b …: 設定は並べて渡し、括弧の中のデータは -> で流す。_ は括弧の中の位置にだけ *)
 (* f に a を渡すところ(f a)で確かめる *)
-applyOk? : Env => Int => Expr Span => Expr Span => u'() +| d'TypeErr;
+applyOk? : TyEnv => Int => Expr Span => Expr Span => u'() +| d'TypeErr;
 applyOk? env at a := _ -> bracketOf env <a> -> {
   Up(g | n | args) |-> n + 1 -> showInt -> pos |-> n -> showInt -> ns |-> args -> splitAt n -> (sets | more) |-> sets -> anyBy isHole -> {
     Yes |-> f"流れてくる値(_)は、{g} の [ ] の中の引数に入れます(_ の位置は {pos} 番目)" -> errAt at ;
@@ -522,7 +528,7 @@ applyOk? env at a := _ -> bracketOf env <a> -> {
 };
 
 (* x -> f a … の段: 流れてくる値は括弧の中に入るので、その前に設定がそろっている *)
-stageOk? : Env => Int => Expr Span => u'() +| d'TypeErr;
+stageOk? : TyEnv => Int => Expr Span => u'() +| d'TypeErr;
 stageOk? env at := _ -> bracketOf env <> -> {
   Up(g | n | args) |-> args -> count -> k |-> n -> showInt -> ns |-> {
     (k < n)? -> f"{g} に流れてくる値は [ ] の中の引数に入ります。その前に、設定を {ns} 個、{g} のあとに並べて渡します" -> errAt at ;
@@ -561,7 +567,7 @@ patName : Pat => Str;
 patName := _ -> { Pat(n | memo | inner) |-> n };
 
 (* 枝の名前の構成子の候補 *)
-patCandidates : Env => Pat => Ctor*;
+patCandidates : TyEnv => Pat => Ctor*;
 patCandidates env := _ -> patName -> n |-> n -> splitDot -> {
   Up(tn | x) |-> env -> ctorTable -> keepIf (ctorNameIs x) -> keepIf (ctorSumIs tn) ;
   Down |-> env -> candidatesOf n
@@ -576,18 +582,18 @@ inStrs ys := _ -> y |-> ys -> member y;
 
 keepIn ys := _ -> keepIf (inStrs ys);
 
-narrowSums : Env => (Pat | Str*) => Str*;
+narrowSums : TyEnv => (Pat | Str*) => Str*;
 narrowSums env := _ -> (pt | acc) |-> pt -> unLane -> patCandidates env -> sumsOf -> keepIn acc;
 
 (* 流れてくる値の型がわからないとき: 全部の枝の名前を持つ和が 1 つなら、それ *)
-commonSum : Env => Pat* => Str*;
+commonSum : TyEnv => Pat* => Str*;
 commonSum env := _ -> (:)? -> {
   Up(h | rest) |-> rest -> fold_left (h -> unLane -> patCandidates env -> sumsOf) (narrowSums env) ;
   Down |-> <>
 };
 
 (* 和の名前の、ある構成子 *)
-someCtorOf : Str => Env => u'Ctor +| d'Missing;
+someCtorOf : Str => TyEnv => u'Ctor +| d'Missing;
 someCtorOf sn := _ -> ctorTable -> keepIf (ctorSumIs sn) -> (:)? -> { Up(c | r) |-> c -> inU ; Down |-> () -> Missing.Missing -> inD };
 
 (* 下のレーンの並びの中の、和 sn の型 *)
@@ -595,7 +601,7 @@ laneHas : Subst => Ty* => Ctor => Truth;
 laneHas st ls := _ -> c |-> ls -> laneNamed st (c -> sumNameOf) -> { Up(t) |-> yes ; Down |-> no };
 
 (* 流れてくる値の型 tx で、枝の構成子を決める *)
-ctorForFlow? : Env => Ty => Int => Pat => Subst => u'Ctor +| d'TypeErr;
+ctorForFlow? : TyEnv => Ty => Int => Pat => Subst => u'Ctor +| d'TypeErr;
 ctorForFlow? env tx at pt := _ -> st |-> pt -> patCandidates env -> cs |-> pt -> patName -> n |-> tx -> prune st -> {
   TCon(sn | xs) |-> cs -> keepIf (ctorSumIs sn) -> one -> { Up(c) |-> c -> inU ; Down |-> f"{n} は、流れてくる値の型 {sn} の構成子ではありません" -> errAt at } ;
   TSum(u | d) |-> cs -> keepIf (ctorSumIs "二択") -> one -> { Up(c) |-> c -> inU ; Down |-> f"{n} は、流れてくる値(上と下の 2 レール)の構成子ではありません。Down({n} …) か d'{n} と書きます" -> errAt at } ;
@@ -611,13 +617,13 @@ fitSum? tx c res at := _ -> st |-> tx -> prune st -> {
   else |-> st -> sameAt? at tx res
 };
 
-matchPat? : Env => Ty => Int* => Int => Int => Pat => Subst => u'(Match | Subst) +| d'TypeErr;
+matchPat? : TyEnv => Ty => Int* => Int => Int => Pat => Subst => u'(Match | Subst) +| d'TypeErr;
 rec matchPat? env tx q m at pt0 := _ -> st |-> pt0 -> unLane -> pt |-> st -> ctorForFlow? env tx at pt -> {
   Up(c) |-> c -> ctorFun m q -> prune st -> {
     TFun(pay | res) |-> st -> fitSum? tx c res at -> {
       Up(s2) |-> pt -> { Pat(n | memo | inner) |-> inner -> {
         PNone |-> (<c -> keyOf> | <> | pay) -> Match.Match -> (_ | s2) -> inU ;
-        PNames(xs) |-> s2 -> openAs? xs pay at ((<> | <> | <> | <> | <> | <>) -> Env.Env) -> {
+        PNames(xs) |-> s2 -> openAs? xs pay at ((<> | <> | <> | <> | <> | <>) -> TyEnv.TyEnv) -> {
           Up(e2 | s3) |-> (<c -> keyOf> | e2 -> localsOf | pay) -> Match.Match -> (_ | s3) -> inU ;
           Down(e) |-> e -> inD
         } ;
@@ -723,34 +729,44 @@ coverHead? cs hasFb at paths := _ -> k |-> paths -> keepIf (headIs k) -> map tai
     else -> nested -> cover? cs hasFb at
   };
 
-bindAll : (Str | Ty)* => Env => Env;
+bindAll : (Str | Ty)* => TyEnv => TyEnv;
 rec bindAll bs := _ -> env |-> bs -> (:)? -> { Up(b | rest) |-> b -> (x | t) |-> env -> bindLocal x t -> bindAll rest ; Down |-> env };
 
 armPat : (Pat | Expr Span) => Pat;
 armPat := _ -> (pt | b) |-> pt;
 
+(* 値に聞くテスト(uncons などの形)が受ける値の型と、上の腕に渡す値の型。el はリストの要素の型 *)
+askTys : Ty => Str => (Ty | Ty);
+askTys el := _ -> x |-> {
+  (x = "uncons")? -> (el -> Ty.TList | <el, el -> Ty.TList> -> Ty.TTup) ;
+  (x = "unconsScalar")? -> (strTy | <charTy, strTy> -> Ty.TTup) ;
+  (x = "fromCodePoint")? -> (intTy | charTy) ;
+  else -> (<strTy, <intTy, intTy> -> Ty.TTup> -> Ty.TTup | strTy)
+};
+
 (* ---- 式 ----
    p は式の場所。子の場所は childAt i p(i は 1 から)。その場所で生まれる型変数は varAt k p(k は 0 以下) *)
 
-rec ty? : Env => Want => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and infer? : Env => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and check? : Env => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and inferAll? : Env => Int => Int* => (Expr Span)* => Subst => u'(Ty* | Subst) +| d'TypeErr
-and checkEach? : Env => Ty => Int => Int* => (Expr Span)* => Subst => u'Subst +| d'TypeErr
-and checkAll? : Env => Ty* => Int => Int* => (Expr Span)* => Subst => u'Subst +| d'TypeErr
-and var? : Env => Want => Int* => Int => Str => Subst => u'(Ty | Subst) +| d'TypeErr
-and app? : Env => Want => Int* => Int => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and callWith? : Env => Want => Int* => Int => Ty => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and test? : Env => Int* => Expr Span => Subst => u'Subst +| d'TypeErr
-and guards? : Env => Want => Int => Int* => (Expr Span | Expr Span)* => Subst => u'(Ty* | Subst) +| d'TypeErr
-and op? : Env => Want => Int* => Int => Str => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and tyStage? : Env => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and plainStage? : Env => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and perLane? : Env => Want => Int => Int* => Expr Span => Ty* => Subst => u'(Ty* | Subst) +| d'TypeErr
-and try? : Env => Want => Int* => Int => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and tyBranch? : Env => Want => Ty => Int* => Int => (Pat | Expr Span)* => Opt (Expr Span) => Subst => u'(Ty | Subst) +| d'TypeErr
-and inBox? : Env => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
-and tyArms? : Env => Want => Ty => Int => Int* => Int => (Pat | Expr Span)* => Subst => u'((Int | Int)** | Ty* | Subst) +| d'TypeErr;
+rec ty? : TyEnv => Want => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and infer? : TyEnv => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and check? : TyEnv => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and inferAll? : TyEnv => Int => Int* => (Expr Span)* => Subst => u'(Ty* | Subst) +| d'TypeErr
+and checkEach? : TyEnv => Ty => Int => Int* => (Expr Span)* => Subst => u'Subst +| d'TypeErr
+and checkAll? : TyEnv => Ty* => Int => Int* => (Expr Span)* => Subst => u'Subst +| d'TypeErr
+and var? : TyEnv => Want => Int* => Int => Str => Subst => u'(Ty | Subst) +| d'TypeErr
+and app? : TyEnv => Want => Int* => Int => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and callWith? : TyEnv => Want => Int* => Int => Ty => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and test? : TyEnv => Int* => Expr Span => Subst => u'Subst +| d'TypeErr
+and guards? : TyEnv => Want => Int => Int* => (Expr Span | Expr Span)* => Subst => u'(Ty* | Subst) +| d'TypeErr
+and op? : TyEnv => Want => Int* => Int => Str => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and tyStage? : TyEnv => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and plainStage? : TyEnv => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and askStage? : TyEnv => Want => Ty => Int* => Int => Str => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and perLane? : TyEnv => Want => Int => Int* => Expr Span => Ty* => Subst => u'(Ty* | Subst) +| d'TypeErr
+and try? : TyEnv => Want => Int* => Int => Expr Span => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and tyBranch? : TyEnv => Want => Ty => Int* => Int => (Pat | Expr Span)* => Opt (Expr Span) => Subst => u'(Ty | Subst) +| d'TypeErr
+and inBox? : TyEnv => Want => Ty => Int* => Expr Span => Subst => u'(Ty | Subst) +| d'TypeErr
+and tyArms? : TyEnv => Want => Ty => Int => Int* => Int => (Pat | Expr Span)* => Subst => u'((Int | Int)** | Ty* | Subst) +| d'TypeErr;
 
 ty? env want p e := _ -> st |-> want -> {
   Free |-> st -> infer? env p e ;
@@ -766,7 +782,7 @@ infer? env p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   ELit(l) |-> (l -> litTy | st) -> inU ;
   EVar(x) |-> st -> var? env (() -> Want.Free) p at x ;
   EDotIdent(x) |-> f".{x} は、期待される型が分からないので使えません。型を明示して 型.{x} と書きます" -> errAt at ;
-  EQual(tn | x) |-> env -> qualCtor? tn x at -> { Up(c) |-> (c -> ctorFun 0 p | st) -> inU ; Down(m) |-> m -> inD } ;
+  EQual(tn | x) |-> env -> qualCtor? tn x at -> { Up(c) |-> (c -> ctorFun 0 p | st -> noteCtor at c) -> inU ; Down(m) |-> m -> inD } ;
   EProj(i | t) |-> st -> infer? env (p -> childAt 1) t -> {
     Up(tt | s2) |-> tt -> prune s2 -> {
       TTup(l) |-> l -> nth i -> { Up(x) |-> (x | s2) -> inU ; Down |-> "束に、その番号の成分がありません" -> errAt at } ;
@@ -815,7 +831,7 @@ infer? env p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
 check? env w p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EVar(x) |-> st -> var? env (w -> Want.Expect) p at x ;
   EDotIdent(x) |-> env -> ctorBy? (x -> CtorRef.ByDot) (w -> resultHead st) at -> {
-    Up(c) |-> st -> fitAt? at w (c -> ctorFun 0 p) -> { Up(s2) |-> (w | s2) -> inU ; Down(m) |-> m -> inD } ;
+    Up(c) |-> st -> noteCtor at c -> fitAt? at w (c -> ctorFun 0 p) -> { Up(s2) |-> (w | s2) -> inU ; Down(m) |-> m -> inD } ;
     Down(m) |-> m -> inD
   } ;
   EApp(f | a) |-> st -> app? env (w -> Want.Expect) p at f a ;
@@ -892,7 +908,7 @@ var? env want p at x := _ -> st |-> env -> localsOf -> lookup x -> {
     Up(t) |-> st -> settle? at want (t -> instantiate 0 p) ;
     Down |-> env -> isCtorName x -> {
       Yes |-> env -> pickCtor? x (want -> wantResult st) at -> {
-        Up(c) |-> st -> settle? at want (c -> ctorFun 0 p) ;
+        Up(c) |-> st -> noteCtor at c -> settle? at want (c -> ctorFun 0 p) ;
         Down(m) |-> m -> inD
       } ;
       No |-> f"{x} はまだ定義されていません" -> errAt at
@@ -907,7 +923,7 @@ app? env want p at f a := _ -> st |-> f -> applyOk? env at a -> { Down(m) |-> m 
     Down(m) |-> m -> inD
   } ;
   else |-> env -> ctorBy? r (want -> wantSum st) (f -> posOf) -> {
-    Up(c) |-> st -> callWith? env want p at (c -> ctorFun 0 (p -> childAt 1)) a ;
+    Up(c) |-> st -> noteCtor (f -> posOf) c -> callWith? env want p at (c -> ctorFun 0 (p -> childAt 1)) a ;
     Down(m) |-> m -> inD
   }
 } };
@@ -983,17 +999,42 @@ tyStage? env want tx q s := _ -> st |-> s -> (sp | n) |-> sp -> (at | to) |-> n 
   EApp(f | a) |-> f -> nodeIn -> {
     EVar(x) |-> <x -> isStr "eachLane", <env -> isLocal x, env -> isGlobal x> -> anyOf -> notT> -> allOf -> {
       Yes |-> tx -> prune st -> {
-        TTup(ls) |-> st -> perLane? env want 1 q a ls -> {
+        TTup(ls) |-> st -> noted ((at | ls -> count) -> Note.LanesAt) -> perLane? env want 1 q a ls -> {
           Up(rs | s2) |-> s2 -> settle? at want (rs -> Ty.TTup) ;
           Down(m) |-> m -> inD
         } ;
         else |-> "eachLane は、束(成分の数がわかるもの)に続けて使います" -> errAt at
       } ;
-      No |-> st -> plainStage? env want tx q s
+      No |-> <x -> isAskName, a -> twoBoxes, <env -> isLocal x, env -> isGlobal x> -> anyOf -> notT> -> allOf -> {
+        Yes |-> st -> askStage? env want tx q at x a ;
+        No |-> st -> plainStage? env want tx q s
+      }
     } ;
     else |-> st -> plainStage? env want tx q s
   } ;
   else |-> st -> plainStage? env want tx q s
+};
+
+(* xs -> uncons ( fn [ (h | t) |-> … ] | fn [ () |-> … ] ) など: 流れてきた値に聞いて、上の腕か下の腕を呼ぶ。
+   上の腕は聞いた結果を、下の腕は () を受ける。2 つの腕の結果は同じ型 *)
+askStage? env want tx q at x a := _ -> st |-> x -> askTys (q -> varAt 0) -> (xt | yt) |-> q -> varAt (0 - 1) -> r |-> a -> nodeIn -> {
+  ETuple(bs) |-> bs -> (:)? -> {
+    Up(b1 | rest) |-> rest -> (:)? -> {
+      Up(b2 | r2) |-> st -> fitAt? at xt tx -> {
+        Up(s2) |-> s2 -> check? env ((yt | r) -> Ty.TFun) (q -> childAt 1) b1 -> {
+          Up(t1 | s3) |-> s3 -> check? env ((unitTy | r) -> Ty.TFun) (q -> childAt 2) b2 -> {
+            Up(t2 | s4) |-> s4 -> settle? at want r ;
+            Down(m) |-> m -> inD
+          } ;
+          Down(m) |-> m -> inD
+        } ;
+        Down(m) |-> m -> inD
+      } ;
+      Down |-> f"{x} には fn [ ] を 2 つ並べて渡します" -> errAt at
+    } ;
+    Down |-> f"{x} には fn [ ] を 2 つ並べて渡します" -> errAt at
+  } ;
+  else |-> f"{x} には fn [ ] を 2 つ並べて渡します" -> errAt at
 };
 
 plainStage? env want tx q s := _ -> st |-> s -> posOf -> at |-> s -> stageOk? env at -> { Down(m) |-> m -> inD ; Up |-> s -> usesInput -> {
@@ -1010,8 +1051,8 @@ plainStage? env want tx q s := _ -> st |-> s -> posOf -> at |-> s -> stageOk? en
         Down(m) |-> m -> inD
       } ;
       else |-> env -> ctorBy? r (want -> wantSum st) at -> {
-        Up(c) |-> c -> ctorFun 0 q -> prune st -> {
-          TFun(pa | res) |-> st -> fitAt? at pa tx -> { Up(s3) |-> s3 -> settle? at want res ; Down(m) |-> m -> inD } ;
+        Up(c) |-> st -> noteCtor at c -> sc |-> c -> ctorFun 0 q -> prune sc -> {
+          TFun(pa | res) |-> sc -> fitAt? at pa tx -> { Up(s3) |-> s3 -> settle? at want res ; Down(m) |-> m -> inD } ;
           else |-> "構成子の型が読めません" -> errAt at
         } ;
         Down(m) |-> m -> inD
@@ -1102,7 +1143,7 @@ tyBranch? env want tx q at as fb := _ -> st |-> tx -> prune st -> {
 tyArms? env want tx i q at as := _ -> st |-> as -> (:)? -> {
   Up(a | rest) |-> a -> (pt | b) |-> q -> childAt i -> r |-> st -> matchPat? env tx r 0 at pt -> {
     Up(mt | s2) |-> mt -> { Match(ks | bs | pay) |->
-      s2 -> ty? (env -> bindAll bs -> withInput pay) want (r -> childAt 1) b -> {
+      s2 -> noted ((b -> posOf | ks) -> Note.ArmAt) -> ty? (env -> bindAll bs -> withInput pay) want (r -> childAt 1) b -> {
         Up(tb | s3) |-> s3 -> tyArms? env want tx (i + 1) q at rest -> {
           Up(paths | ts | s4) |-> ((ks | paths) -> (:) | (tb | ts) -> (:) | s4) -> inU ;
           Down(m) |-> m -> inD
@@ -1204,13 +1245,13 @@ rec sigsFrom? als sums := _ -> (:)? -> {
 };
 
 (* 構成子の別名の定義(inU := 二択.Up;) *)
-nickOf : Env => Expr Span => u'(Int | Int) +| d'();
+nickOf : TyEnv => Expr Span => u'(Int | Int) +| d'();
 nickOf env := _ -> nodeIn -> {
   EQual(tn | x) |-> env -> qualCtor? tn x 0 -> { Up(c) |-> c -> keyOf -> inU ; Down |-> () -> inD } ;
   else |-> () -> inD
 };
 
-nicksFrom : Env => (Decl Span)* => Nick*;
+nicksFrom : TyEnv => (Decl Span)* => Nick*;
 rec nicksFrom env := _ -> (:)? -> {
   Up(d | rest) |-> rest -> nicksFrom env -> ns |-> d -> {
     DDef(n | r | ps | body) |-> ps -> (:)? -> {
@@ -1222,11 +1263,11 @@ rec nicksFrom env := _ -> (:)? -> {
   Down |-> <>
 };
 
-isNick : Str => Env => Truth;
+isNick : Str => TyEnv => Truth;
 isNick x := _ -> nicksOf -> nickNamed x -> { Up(k) |-> yes ; Down |-> no };
 
 (* 定義の引数を、シグネチャの型の左から受ける *)
-bindParams? : Str* => Int => Ty => Env => u'(Env | Ty) +| d'TypeErr;
+bindParams? : Str* => Int => Ty => TyEnv => u'(TyEnv | Ty) +| d'TypeErr;
 rec bindParams? xs at t := _ -> env |-> xs -> (:)? -> {
   Up(x | rest) |-> t -> {
     TFun(a | b) |-> env -> bindLocal x a -> bindParams? rest at b ;
@@ -1236,42 +1277,51 @@ rec bindParams? xs at t := _ -> env |-> xs -> (:)? -> {
 };
 
 (* 定義 1 つ。シグネチャがあれば、それで確かめる。なければ、値として型を組み立てる *)
-typeDef? : Int => Str => Str* => Expr Span => Env => u'Env +| d'TypeErr;
+typeDef? : Int => Str => Str* => Expr Span => TyEnv => u'(TyEnv | Note*) +| d'TypeErr;
 typeDef? d n ps body := _ -> env |-> <d> -> p |-> body -> posOf -> at |-> env -> globalsOf -> lookup n -> {
   Up(sig) |-> env -> bindParams? ps at (sig -> rigid) -> {
     Up(e2 | t) |-> body -> usesInput -> {
       Yes |-> t -> {
-        TFun(a | r) |-> emptySubst -> check? (e2 -> withInput a) r p body -> { Up(x | s) |-> env -> inU ; Down(m) |-> m -> inD } ;
+        TFun(a | r) |-> emptySubst -> check? (e2 -> withInput a) r p body -> { Up(x | s) |-> (env | s -> notesOf) -> inU ; Down(m) |-> m -> inD } ;
         else |-> f"{n} の本体は _ で入力を受けますが、シグネチャの型が関数ではありません" -> errAt at
       } ;
-      No |-> emptySubst -> check? e2 t p body -> { Up(x | s) |-> env -> inU ; Down(m) |-> m -> inD }
+      No |-> emptySubst -> check? e2 t p body -> { Up(x | s) |-> (env | s -> notesOf) -> inU ; Down(m) |-> m -> inD }
     } ;
     Down(m) |-> m -> inD
   } ;
   Down |-> <ps -> (:)? -> { Up(x | r) |-> yes ; Down |-> no }, body -> usesInput> -> anyOf -> {
     Yes |-> f"{n}: 関数にはシグネチャが要ります" -> errAt at ;
-    No |-> emptySubst -> infer? env p body -> { Up(t | s) |-> env -> addGlobal n (t -> zonk s) -> inU ; Down(m) |-> m -> inD }
+    No |-> emptySubst -> infer? env p body -> { Up(t | s) |-> (env -> addGlobal n (t -> zonk s) | s -> notesOf) -> inU ; Down(m) |-> m -> inD }
   }
 };
 
-typeDefs? : Int => (Decl Span)* => Env => u'Env +| d'TypeErr;
+typeDefs? : Int => (Decl Span)* => TyEnv => u'Note* +| d'TypeErr;
 rec typeDefs? d ds := _ -> env |-> ds -> (:)? -> {
   Up(h | rest) |-> h -> {
     DDef(n | r | ps | body) |-> env -> isNick n -> {
-      Yes |-> env -> typeDefs? (d + 1) rest ;
-      No |-> env -> typeDef? d n ps body -> { Up(e2) |-> e2 -> typeDefs? (d + 1) rest ; Down(m) |-> m -> inD }
+      Yes |-> env -> typeDefs? (d + 1) rest -> {
+        Up(more) |-> env -> nicksOf -> nickNamed n -> {
+          Up(k) |-> k -> { Nick(x | s | t) |-> ((body -> posOf | s | t) -> Note.CtorAt | more) -> (:) -> inU } ;
+          Down |-> more -> inU
+        } ;
+        Down(m) |-> m -> inD
+      } ;
+      No |-> env -> typeDef? d n ps body -> {
+        Up(e2 | ns) |-> e2 -> typeDefs? (d + 1) rest -> { Up(more) |-> ns -> appendTo more -> inU ; Down(m) |-> m -> inD } ;
+        Down(m) |-> m -> inD
+      }
     } ;
     else |-> env -> typeDefs? (d + 1) rest
   } ;
-  Down |-> env -> inU
+  Down |-> <> -> inU
 };
 
 (* プログラム全体を確かめる。ds は std(と preludeSrc)の宣言を前に並べたもの *)
-typeCheck? : (Decl Span)* => u'() +| d'TypeErr;
+typeCheck? : (Decl Span)* => u'Note* +| d'TypeErr;
 typeCheck? := _ -> ds |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> sums |-> ds -> ctorsFrom? als sums 1 -> {
   Up(cs) |-> ds -> sigsFrom? als sums -> {
-    Up(ss) |-> ds -> bracketsFrom -> bs |-> (<> | ss | cs | <> | als | bs) -> Env.Env -> env0 |->
-      (<> | ss | cs | ds -> nicksFrom env0 | als | bs) -> Env.Env -> typeDefs? 1 ds -> { Up(e) |-> () -> inU ; Down(m) |-> m -> inD } ;
+    Up(ss) |-> ds -> bracketsFrom -> bs |-> (<> | ss | cs | <> | als | bs) -> TyEnv.TyEnv -> env0 |->
+      (<> | ss | cs | ds -> nicksFrom env0 | als | bs) -> TyEnv.TyEnv -> typeDefs? 1 ds ;
     Down(m) |-> m -> inD
   } ;
   Down(m) |-> m -> inD
