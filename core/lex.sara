@@ -15,6 +15,8 @@
    - cotta の stage0 の字句(front.ml の lex)と、cotta と saralib-std のテストのプログラム 139 個で同じ字句になることを確かめた
      (2026-12-11。cotta はリストの始まりの < を "<list" という別の記号にするので、そこは < にそろえて比べた)。 *)
 
+use core.truth;
+
 type Tok := TName Str +| TNum Int +| TStr Str +| TChar Char +| THole Int +| TSym Str
   +| TFOpen +| TFText Str +| TFClose;
 type Gap := Spaced +| Tight;
@@ -25,11 +27,6 @@ type LexErr := LexErr (Str | Int);
 
 (* ---- 小さい部品 ---- *)
 
-type Truth := Yes +| No;
-
-yes := () -> Truth.Yes;
-no := () -> Truth.No;
-
 isInt : Int => Int => Truth;
 isInt m := _ -> n |-> { (m = n)? -> yes ; else -> no };
 
@@ -39,17 +36,6 @@ isStr a := _ -> b |-> { (a = b)? -> yes ; else -> no };
 (* lo 以上 hi 以下か *)
 within : Int => Int => Int => Truth;
 within lo hi := _ -> n |-> { (n < lo)? -> no ; (hi < n)? -> no ; else -> yes };
-
-(* どれかが Yes か *)
-anyOf : Truth* => Truth;
-rec anyOf := _ -> (:)? -> { Up(t | rest) |-> t -> { Yes |-> yes ; No |-> rest -> anyOf } ; Down |-> no };
-
-(* どれも Yes か *)
-allOf : Truth* => Truth;
-rec allOf := _ -> (:)? -> { Up(t | rest) |-> t -> { Yes |-> rest -> allOf ; No |-> no } ; Down |-> yes };
-
-notT : Truth => Truth;
-notT := _ -> { Yes |-> no ; No |-> yes };
 
 (* 先頭の k バイトを落とす(字の切れ目でなければ "") *)
 dropBytes : Int => Str => Str;
