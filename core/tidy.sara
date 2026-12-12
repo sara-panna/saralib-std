@@ -37,11 +37,11 @@ seenGroups := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> gs };
    ばらして組み直している(上の seenCtors などの取り出しも同じ)。1 つの成分だけを取り出す・差し替えるための
    シンタックスシュガーを考える。仕様(sara-lang)で決めてから、字句と構文に足す *)
 defined : Str* => Seen => Seen;
-defined xs := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (xs -> appendTo sc | pr | cs | ns | ts | gs) -> Seen.Seen };
+defined xs := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (xs ++ sc | pr | cs | ns | ts | gs) -> Seen.Seen };
 withGroups : (Str* | Str*)* => Seen => Seen;
 withGroups g := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (sc | pr | cs | ns | ts | g) -> Seen.Seen };
 addCtors : Str* => Seen => Seen;
-addCtors xs := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (sc | pr | xs -> appendTo cs | ns | ts | gs) -> Seen.Seen };
+addCtors xs := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (sc | pr | xs ++ cs | ns | ts | gs) -> Seen.Seen };
 addNick : Str => Seen => Seen;
 addNick x := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (sc | pr | cs | x -> consTo ns | ts | gs) -> Seen.Seen };
 addSum : Str => Seen => Seen;
@@ -61,7 +61,7 @@ startsStd? := _ -> x |-> (x | (0 | 4)) -> sliceSpan? -> { Up(p) |-> p -> same? "
 (* 定義、引数、受ける名前に使える名前か *)
 nameOk? : Seen => Int => Str => u'() +| d'SyntaxErr;
 nameOk? s at := _ -> x |-> x -> ctorish? s -> {
-  Up |-> f"「{x}」は標準の構成子の名前です(名前には使えません)" -> oops at ;
+  Up |-> f"「{x}」は構成子の名前です(定義や引数、受ける名前には使えません)" -> oops at ;
   Down |-> x -> startsStd? -> {
     Up |-> f"「{x}」は標準が使う名前です(std' で始まる名前は使えません)" -> oops at ;
     Down |-> () -> inU
@@ -91,10 +91,6 @@ useOk? s locals at := _ -> x |-> x -> any? <same? "_", oneOf? locals, oneOf? (s 
     Down |-> f"{x} はまだ定義されていません" -> oops at
   }
 };
-
-(* パターンが受ける名前 *)
-rec patNames : Pat => Str*;
-rec patNames := _ -> { Pat(n | m | inner) |-> inner -> { PNone |-> <> ; PNames(xs) |-> xs ; PSub(p) |-> p -> patNames } };
 
 (* 名前を自分で定義したか(引数や受けた名前も) *)
 mine? : Seen => Str* => Str => u'Str +| d'Str;
@@ -128,7 +124,7 @@ walk? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
   EOp(o | l | r) |-> <l, r> -> walkAll? s ls ;
   EPipe(l | r) |-> <l, r> -> walkAll? s ls ;
   ETry(l | r) |-> <l, r> -> walkAll? s ls ;
-  ERecv(xs | b) |-> xs -> namesOk? s at -> { Up |-> b -> walk? s (xs -> appendTo ls) ; Down(m) |-> m -> inD } ;
+  ERecv(xs | b) |-> xs -> namesOk? s at -> { Up |-> b -> walk? s (xs ++ ls) ; Down(m) |-> m -> inD } ;
   EFnBox(b) |-> b -> walk? s ls ;
   EBranch(as | fb) |-> as -> walkArms? s ls -> {
     Up |-> fb -> { Present(b) |-> b -> walk? s ls ; Absent |-> () -> inU } ;
@@ -144,7 +140,7 @@ walkAll? s ls := _ -> (:)? -> {
 
 walkArms? s ls := _ -> (:)? -> {
   Up(a | rest) |-> a -> (p | b) |-> b -> exprAt -> at |-> p -> patNames -> xs |-> xs -> namesOk? s at -> {
-    Up |-> b -> walk? s (xs -> appendTo ls) -> { Up |-> rest -> walkArms? s ls ; Down(m) |-> m -> inD } ;
+    Up |-> b -> walk? s (xs ++ ls) -> { Up |-> rest -> walkArms? s ls ; Down(m) |-> m -> inD } ;
     Down(m) |-> m -> inD
   } ;
   Down |-> () -> inU
@@ -277,17 +273,17 @@ rec defNames := _ -> (:)? -> {
 };
 
 (* 組の仲間で、定義のないもの *)
-missingOf : (Str* | Str*)* => u'Str* +| d'();
-missingOf := _ -> (:)? -> {
+missingOf? : (Str* | Str*)* => u'Str* +| d'();
+missingOf? := _ -> (:)? -> {
   Up(g | rest) |-> g -> (ms | got) |-> ms -> drop (oneOf? got) -> inU ;
   Down |-> () -> inD
 };
 
 (* そろえる: 宣言の並び(std と preludeSrc を前に並べたもの)を確かめて、そのまま返す *)
 tidy? : (Decl Span)* => u'(Decl Span)* +| d'SyntaxErr;
-tidy? := _ -> ds |-> ds -> sigNames -> drop (oneOf? (ds -> defNames)) -> appendTo <"eachLane"> -> prims |->
+tidy? := _ -> ds |-> (ds -> sigNames -> drop (oneOf? (ds -> defNames))) ++ <"eachLane"> -> prims |->
   (<> | prims | <> | <> | <> | <>) -> Seen.Seen -> decls? ds -> {
-    Up(s) |-> s -> seenGroups -> missingOf -> {
+    Up(s) |-> s -> seenGroups -> missingOf? -> {
       Up(miss) |-> miss -> join "、" -> m |-> f"{m} の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)" -> oops 0 ;
       Down |-> ds -> inU
     } ;

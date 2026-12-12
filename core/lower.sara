@@ -29,7 +29,7 @@ lxNotes : Lx => Note*;
 lxNotes := _ -> { Lx(ns | nts) |-> nts };
 
 withNames : Str* => Lx => Lx;
-withNames xs := _ -> { Lx(ns | nts) |-> (xs -> appendTo ns | nts) -> Lx.Lx };
+withNames xs := _ -> { Lx(ns | nts) |-> (xs ++ ns | nts) -> Lx.Lx };
 
 (* 定義で隠した名前なら Up *)
 sees? : Lx => Str => u'Str +| d'Str;
@@ -39,28 +39,28 @@ unseen? lx := _ -> sees? lx -> flip;
 
 (* ---- Core を組む部品 ---- *)
 
-cv : Str => Core;
-cv x := x -> Core.CVar;
-cap : Core => Core => Core;
-cap f a := (f | a) -> Core.CApp;
-cfn : Str => Core => Core;
-cfn x b := (x | b) -> Core.CLam;
-cbind : Str => Core => Core => Core;
-cbind x v k := (x | v | k) -> Core.CLet;
-cinj : Int => Int => Core => Core;
-cinj s t c := (s | t | c) -> Core.CInject;
-cunit : Core;
-cunit := <> -> Core.CTuple;
-copen : Str* => Core => Core => Core;
-copen xs v k := (xs | v | k) -> Core.COpen;
-cop : Prim => Core* => Core;
-cop o xs := (o | xs) -> Core.CPrim;
-cguard1 : Test => Core* => Str => Core => Core => Core;
-cguard1 t args x body fb := (<(t | args | x | body) -> GArm.GArm> | fb) -> Core.CGuard;
+coreVar : Str => Core;
+coreVar x := x -> Core.CVar;
+coreApp : Core => Core => Core;
+coreApp f a := (f | a) -> Core.CApp;
+coreLam : Str => Core => Core;
+coreLam x b := (x | b) -> Core.CLam;
+coreLet : Str => Core => Core => Core;
+coreLet x v k := (x | v | k) -> Core.CLet;
+coreInject : Int => Int => Core => Core;
+coreInject s t c := (s | t | c) -> Core.CInject;
+coreUnit : Core;
+coreUnit := <> -> Core.CTuple;
+coreOpen : Str* => Core => Core => Core;
+coreOpen xs v k := (xs | v | k) -> Core.COpen;
+corePrim : Prim => Core* => Core;
+corePrim o xs := (o | xs) -> Core.CPrim;
+coreGuard1 : Test => Core* => Str => Core => Core => Core;
+coreGuard1 t args x body fb := (<(t | args | x | body) -> GArm.GArm> | fb) -> Core.CGuard;
 inUp : Core => Core;
-inUp := _ -> cinj 1 1;
+inUp := _ -> coreInject 1 1;
 inDown : Core => Core;
-inDown := _ -> cinj 1 2;
+inDown := _ -> coreInject 1 2;
 
 (* 場所から作る新しい名前。p は逆順の番号の並び(core/ty.sara の childAt) *)
 fresh : Str => Int* => Str;
@@ -68,17 +68,17 @@ fresh role := _ -> p |-> <"%", role, p -> reverse -> map showInt -> join "_"> ->
 
 (* 構成子の値: 中身を受けて包む関数 *)
 wrapCtor : Int* => (Int | Int) => Core;
-wrapCtor p := _ -> (s | t) |-> fresh "x" p -> x |-> x -> cv -> cinj s t -> cfn x;
+wrapCtor p := _ -> (s | t) |-> fresh "x" p -> x |-> x -> coreVar -> coreInject s t -> coreLam x;
 
 (* テストに聞いて、成り立てば受けたものを Up に、成り立たなければ () を Down に包む関数((:)? や unconsScalar? など) *)
 asking : Test => Int* => Core;
-asking t p := fresh "x" p -> x |-> fresh "p" p -> q |-> cfn x (cguard1 t <x -> cv> q (q -> cv -> inUp) (cunit -> inDown));
+asking t p := fresh "x" p -> x |-> fresh "p" p -> q |-> coreLam x (coreGuard1 t <x -> coreVar> q (q -> coreVar -> inUp) (coreUnit -> inDown));
 
 (* ---- 型の検査が決めたことを引く ---- *)
 
-ctorNoteAt : Int => Note* => u'(Int | Int) +| d'();
-rec ctorNoteAt at := _ -> (:)? -> {
-  Up(h | t) |-> h -> { CtorAt(a | s | g) |-> { (a = at)? -> (s | g) -> inU ; else -> t -> ctorNoteAt at } ; else |-> t -> ctorNoteAt at } ;
+ctorNoteAt? : Int => Note* => u'(Int | Int) +| d'();
+rec ctorNoteAt? at := _ -> (:)? -> {
+  Up(h | t) |-> h -> { CtorAt(a | s | g) |-> { (a = at)? -> (s | g) -> inU ; else -> t -> ctorNoteAt? at } ; else |-> t -> ctorNoteAt? at } ;
   Down |-> () -> inD
 };
 
@@ -95,34 +95,34 @@ rec lanesNoteAt at := _ -> (:)? -> {
 };
 
 missing : Int => Core;
-missing at := <"%missing", at -> showInt> -> concat -> cv;
+missing at := <"%missing", at -> showInt> -> concat -> coreVar;
 
 (* 書いた場所 at の構成子 *)
 ctorAt : Int* => Int => Lx => Core;
-ctorAt p at := _ -> lxNotes -> ctorNoteAt at -> { Up(k) |-> k -> wrapCtor p ; Down |-> missing at };
+ctorAt p at := _ -> lxNotes -> ctorNoteAt? at -> { Up(k) |-> k -> wrapCtor p ; Down |-> missing at };
 
 (* ---- 名前で呼ぶ Core の演算(定義で隠されていなければ) ---- *)
 
-builtin : Int* => Str => Lx => u'Core +| d'();
-builtin p x := _ -> lx |-> x -> sees? lx -> {
+builtin? : Int* => Str => Lx => u'Core +| d'();
+builtin? p x := _ -> lx |-> x -> sees? lx -> {
   Up |-> () -> inD ;
   Down |-> fresh "x" p -> y |-> {
-    (x = "concat")? -> cfn y (cop (() -> Prim.Concat) <y -> cv>) -> inU ;
-    (x = "codePoint")? -> cfn y (cop (() -> Prim.CodePoint) <y -> cv>) -> inU ;
-    (x = "lenBytes")? -> cfn y (cop (() -> Prim.LenBytes) <y -> cv>) -> inU ;
-    (x = "toStr")? -> cfn y (cop (() -> Prim.ToStr) <y -> cv>) -> inU ;
+    (x = "concat")? -> coreLam y (corePrim (() -> Prim.Concat) <y -> coreVar>) -> inU ;
+    (x = "codePoint")? -> coreLam y (corePrim (() -> Prim.CodePoint) <y -> coreVar>) -> inU ;
+    (x = "lenBytes")? -> coreLam y (corePrim (() -> Prim.LenBytes) <y -> coreVar>) -> inU ;
+    (x = "toStr")? -> coreLam y (corePrim (() -> Prim.ToStr) <y -> coreVar>) -> inU ;
     (x = "unconsScalar?")? -> p -> asking (() -> Test.UnconsScalar) -> inU ;
     (x = "fromCodePoint?")? -> p -> asking (() -> Test.FromCodePoint) -> inU ;
     (x = "sliceSpan?")? -> (fresh "s" p | fresh "sp" p | fresh "q" p) -> (s | sp | q) |->
-      cfn y (copen <s, sp> (y -> cv) (cguard1 (() -> Test.SliceSpan) <s -> cv, sp -> cv> q (q -> cv -> inUp) (cunit -> inDown))) -> inU ;
+      coreLam y (coreOpen <s, sp> (y -> coreVar) (coreGuard1 (() -> Test.SliceSpan) <s -> coreVar, sp -> coreVar> q (q -> coreVar -> inUp) (coreUnit -> inDown))) -> inU ;
     else -> () -> inD
   }
 };
 
 (* ---- 式 ---- *)
 
-arith : Str => u'Prim +| d'();
-arith := _ -> o |-> {
+arithPrim? : Str => u'Prim +| d'();
+arithPrim? := _ -> o |-> {
   (o = "+")? -> () -> Prim.Add -> inU ;
   (o = "-")? -> () -> Prim.Sub -> inU ;
   (o = "*")? -> () -> Prim.Mul -> inU ;
@@ -137,12 +137,8 @@ type Leaf := Leaf ((Int | Int)* | Str* | Expr Span);
 leafPath : Leaf => (Int | Int)*;
 leafPath := _ -> { Leaf(ks | xs | b) |-> ks };
 
-(* パターンのいちばん内側の名前(Up(h | t) の h と t) *)
-innerNames : Pat => Str*;
-rec innerNames := _ -> { Pat(n | memo | inner) |-> inner -> { PNone |-> <> ; PNames(xs) |-> xs ; PSub(q) |-> q -> innerNames } };
-
 leafOf : Lx => (Pat | Expr Span) => Leaf;
-leafOf lx := _ -> (pt | b) |-> (lx -> lxNotes -> armNoteAt (b -> posOf) | pt -> innerNames | b) -> Leaf.Leaf;
+leafOf lx := _ -> (pt | b) |-> (lx -> lxNotes -> armNoteAt (b -> posOf) | pt -> patNames | b) -> Leaf.Leaf;
 
 (* 枝の並びの、先頭の構成子(出てきた順、重なりなし) *)
 firstKeys : (Int | Int)* => Leaf* => (Int | Int)*;
@@ -150,7 +146,7 @@ rec firstKeys seen := _ -> (:)? -> {
   Up(l | rest) |-> l -> leafPath -> (:)? -> {
     Up(k | more) |-> k -> oneOf? seen -> {
       Up |-> rest -> firstKeys seen ;
-      Down |-> (k | rest -> firstKeys (seen -> appendTo <k>)) -> (:)
+      Down |-> (k | rest -> firstKeys (seen ++ <k>)) -> (:)
     } ;
     Down |-> rest -> firstKeys seen
   } ;
@@ -171,8 +167,8 @@ leafEnd? := _ -> l |-> l -> leafPath -> (:)? -> { Up(h | t) |-> l -> inD ; Down 
 (* 束を受けた名前: 1 つなら Let、0 か 2 つ以上なら Open *)
 receive : Str* => Str => Core => Core;
 receive xs x := _ -> k |-> xs -> (:)? -> {
-  Up(h | t) |-> t -> (:)? -> { Up(h2 | t2) |-> copen xs (x -> cv) k ; Down |-> cbind h (x -> cv) k } ;
-  Down |-> copen <> (x -> cv) k
+  Up(h | t) |-> t -> (:)? -> { Up(h2 | t2) |-> coreOpen xs (x -> coreVar) k ; Down |-> coreLet h (x -> coreVar) k } ;
+  Down |-> coreOpen <> (x -> coreVar) k
 };
 
 (* 枝で受けた名前がなければ、そのまま *)
@@ -219,43 +215,43 @@ and armAt : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => (Int | (Int | Int)
 and perLane : Lx => Flow => Int* => Expr Span => Str* => Core*;
 
 lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
-  EHole |-> fl -> { Flowing(x) |-> x -> cv ; Dry |-> missing at } ;
-  EUnit |-> cunit ;
+  EHole |-> fl -> { Flowing(x) |-> x -> coreVar ; Dry |-> missing at } ;
+  EUnit |-> coreUnit ;
   ELit(l) |-> l -> { LInt(k) |-> k -> Core.CInt ; LStr(s) |-> s -> Core.CStr ; LChar(c) |-> c -> codePoint -> Core.CChar } ;
   EVar(x) |-> x -> sees? lx -> {
-    Up |-> x -> cv ;
-    Down |-> lx -> builtin p x -> { Up(c) |-> c ; Down |-> lx -> lxNotes -> ctorNoteAt at -> { Up(k) |-> k -> wrapCtor p ; Down |-> x -> cv } }
+    Up |-> x -> coreVar ;
+    Down |-> lx -> builtin? p x -> { Up(c) |-> c ; Down |-> lx -> lxNotes -> ctorNoteAt? at -> { Up(k) |-> k -> wrapCtor p ; Down |-> x -> coreVar } }
   } ;
   EDotIdent(x) |-> lx -> ctorAt p at ;
   EQual(tn | x) |-> lx -> ctorAt p at ;
   EProj(i | t) |-> (i | t -> lowerE lx fl (p -> childAt 1)) -> Core.CProj ;
-  EApp(f | a) |-> cap (f -> lowerE lx fl (p -> childAt 1)) (a -> lowerE lx fl (p -> childAt 2)) ;
+  EApp(f | a) |-> coreApp (f -> lowerE lx fl (p -> childAt 1)) (a -> lowerE lx fl (p -> childAt 2)) ;
   ETuple(xs) |-> xs -> lowerAll lx fl p -> Core.CTuple ;
   EList(xs) |-> xs -> lowerAll lx fl p -> Core.CList ;
   EInterpol(xs) |-> xs -> (:)? -> {
-    Up(h | t) |-> cop (() -> Prim.Concat) <xs -> lowerAll lx fl p -> Core.CList> ;
+    Up(h | t) |-> corePrim (() -> Prim.Concat) <xs -> lowerAll lx fl p -> Core.CList> ;
     Down |-> "" -> Core.CStr
   } ;
-  EBox(b) |-> fresh "u" p -> u |-> cfn u (copen <> (u -> cv) (b -> lowerE lx (() -> Flow.Dry) (p -> childAt 1))) ;
+  EBox(b) |-> fresh "u" p -> u |-> coreLam u (coreOpen <> (u -> coreVar) (b -> lowerE lx (() -> Flow.Dry) (p -> childAt 1))) ;
   EFnBox(b) |-> fresh "in" p -> x |-> x -> Flow.Flowing -> fx |-> b -> nodeIn -> {
-    ERecv(xs | body) |-> cfn x (b -> stageE lx fx x (p -> childAt 1)) ;
-    EBranch(as | fb) |-> cfn x (b -> stageE lx fx x (p -> childAt 1)) ;
-    else |-> cfn x (b -> lowerE lx fx (p -> childAt 1))
+    ERecv(xs | body) |-> coreLam x (b -> stageE lx fx x (p -> childAt 1)) ;
+    EBranch(as | fb) |-> coreLam x (b -> stageE lx fx x (p -> childAt 1)) ;
+    else |-> coreLam x (b -> lowerE lx fx (p -> childAt 1))
   } ;
-  ESensorCond(c) |-> fresh "c" p -> x |-> cfn x (c -> condOf lx x (p -> childAt 1)) ;
+  ESensorCond(c) |-> fresh "c" p -> x |-> coreLam x (c -> condOf lx x (p -> childAt 1)) ;
   EBranchGuard(gs | fb) |-> (gs -> guardArms lx fl p | fb -> lowerE lx fl (p -> childAt ((gs -> count) + 1))) -> Core.CGuard ;
-  EConsFn |-> (fresh "x" p | fresh "h" p | fresh "t" p) -> (x | h | t) |-> cfn x (copen <h, t> (x -> cv) (cop (() -> Prim.Cons) <h -> cv, t -> cv>)) ;
+  EConsFn |-> (fresh "x" p | fresh "h" p | fresh "t" p) -> (x | h | t) |-> coreLam x (coreOpen <h, t> (x -> coreVar) (corePrim (() -> Prim.Cons) <h -> coreVar, t -> coreVar>)) ;
   EConsTest |-> p -> asking (() -> Test.Uncons) ;
-  EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> o -> arith -> {
-    Up(pr) |-> cop pr <ca, cb> ;
-    Down |-> cap ("std'append" -> cv) (<ca, cb> -> Core.CTuple)
+  EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> o -> arithPrim? -> {
+    Up(pr) |-> corePrim pr <ca, cb> ;
+    Down |-> coreApp ("std'append" -> coreVar) (<ca, cb> -> Core.CTuple)
   } ;
-  EPipe(l | r) |-> fresh "x" p -> x |-> cbind x (l -> lowerE lx fl (p -> childAt 1)) (r -> stageE lx fl x (p -> childAt 2)) ;
+  EPipe(l | r) |-> fresh "x" p -> x |-> coreLet x (l -> lowerE lx fl (p -> childAt 1)) (r -> stageE lx fl x (p -> childAt 2)) ;
   ETry(l | r) |-> (fresh "t" p | fresh "v" p | fresh "e" p) -> (x | v | d) |->
-    r -> lowerE lx (() -> Flow.Dry) (p -> childAt 2) -> f |-> cap f (v -> cv) -> called |->
+    r -> lowerE lx (() -> Flow.Dry) (p -> childAt 2) -> f |-> coreApp f (v -> coreVar) -> called |->
     r -> calleeName -> { Up(nm) |-> nm -> endsWithQ? ; Down |-> "" -> inD } -> { Up |-> called ; Down |-> called -> inUp } -> upBody |->
-    cbind x (l -> lowerE lx fl (p -> childAt 1))
-      ((x -> cv | <(1 | 1 | v | upBody) -> Arm.Arm, (1 | 2 | d | d -> cv -> inDown) -> Arm.Arm> | () -> Fallback.Stop) -> Core.CSwitch) ;
+    coreLet x (l -> lowerE lx fl (p -> childAt 1))
+      ((x -> coreVar | <(1 | 1 | v | upBody) -> Arm.Arm, (1 | 2 | d | d -> coreVar -> inDown) -> Arm.Arm> | () -> Fallback.Stop) -> Core.CSwitch) ;
   ERecv(xs | b) |-> missing at ;
   EBranch(as | fb) |-> missing at
 };
@@ -265,8 +261,8 @@ stageE lx fl x q s := s -> (sp | n) |-> sp -> (at | to) |-> x -> Flow.Flowing ->
   ERecv(xs | b) |-> b -> lowerE (lx -> withNames xs) fx (q -> childAt 1) -> receive xs x ;
   EBranch(as | fb) |-> as -> map (leafOf lx) -> leaves |-> fb -> {
     Present(eb) |-> (fresh "else" q | fresh "u" q) -> (k | u) |->
-      cbind k (cfn u (copen <> (u -> cv) (eb -> lowerE lx fx (q -> childAt 0))))
-        (leaves -> switchOn lx x q (cap (k -> cv) cunit -> inU)) ;
+      coreLet k (coreLam u (coreOpen <> (u -> coreVar) (eb -> lowerE lx fx (q -> childAt 0))))
+        (leaves -> switchOn lx x q (coreApp (k -> coreVar) coreUnit -> inU)) ;
     Absent |-> leaves -> switchOn lx x q (() -> inD)
   } ;
   ESensorCond(c) |-> c -> condOf lx x (q -> childAt 1) ;
@@ -274,21 +270,21 @@ stageE lx fl x q s := s -> (sp | n) |-> sp -> (at | to) |-> x -> Flow.Flowing ->
     Up(nm) |-> a -> nodeIn -> { ETuple(bs) |-> bs ; else |-> <> } -> bs |->
       (bs -> lowerAll lx (() -> Flow.Dry) q) -> cs |-> fresh "p" q -> pv |->
       cs -> (:)? -> { Up(yesF | r) |-> r -> (:)? -> { Up(noF | r2) |->
-        { (nm = "sliceSpan")? -> <(1 | x -> cv) -> Core.CProj, (2 | x -> cv) -> Core.CProj> ; else -> <x -> cv> } -> args |->
-        cguard1 (nm -> askTest) args pv (cap yesF (pv -> cv)) (cap noF cunit) ;
+        { (nm = "sliceSpan")? -> <(1 | x -> coreVar) -> Core.CProj, (2 | x -> coreVar) -> Core.CProj> ; else -> <x -> coreVar> } -> args |->
+        coreGuard1 (nm -> askTest) args pv (coreApp yesF (pv -> coreVar)) (coreApp noF coreUnit) ;
         Down |-> missing at } ; Down |-> missing at } ;
     Down |-> f -> eachLane? lx -> {
       Up |-> lx -> lxNotes -> lanesNoteAt at -> w |-> upTo 1 w -> map (laneName q) -> ls |->
-        copen ls (x -> cv) (ls -> perLane lx fl q a -> Core.CTuple) ;
-      Down |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
+        coreOpen ls (x -> coreVar) (ls -> perLane lx fl q a -> Core.CTuple) ;
+      Down |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> coreApp (s -> lowerE lx (() -> Flow.Dry) q) (x -> coreVar) }
     }
   } ;
-  else |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
+  else |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> coreApp (s -> lowerE lx (() -> Flow.Dry) q) (x -> coreVar) }
 };
 
 (* eachLane f: レーンごとに f を書く(呼ぶ fn なら、引数の型はレーンの型) *)
 perLane lx fl q f := _ -> (:)? -> {
-  Up(l | rest) |-> (cap (f -> lowerE lx fl (q -> childAt 1 -> childAt (rest -> count))) (l -> cv) | rest -> perLane lx fl q f) -> (:) ;
+  Up(l | rest) |-> (coreApp (f -> lowerE lx fl (q -> childAt 1 -> childAt (rest -> count))) (l -> coreVar) | rest -> perLane lx fl q f) -> (:) ;
   Down |-> <>
 };
 
@@ -308,7 +304,7 @@ cmpOf lx fl p c := c -> nodeIn -> {
 
 (* センサー ( 条件 )?: 流れてきた x を、成り立てば Up に、そうでなければ Down に包む *)
 condOf lx x p c := c -> cmpOf lx (x -> Flow.Flowing) p -> (t | args) |->
-  cguard1 t args (fresh "g" p) (x -> cv -> inUp) (x -> cv -> inDown);
+  coreGuard1 t args (fresh "g" p) (x -> coreVar -> inUp) (x -> coreVar -> inDown);
 
 guardArms lx fl p := _ -> numbered -> map (guardArmAt lx fl p);
 guardArmAt lx fl p := _ -> (i | g) |-> g -> (c | b) |-> p -> childAt i -> q |->
@@ -316,7 +312,7 @@ guardArmAt lx fl p := _ -> (i | g) |-> g -> (c | b) |-> p -> childAt i -> q |->
 
 (* 値 x を、枝で分ける。els は、余ったものを受ける式(else。なければ Down) *)
 switchOn lx x q els := _ -> leaves |-> leaves -> firstKeys <> -> ks |->
-  (x -> cv | ks -> armsOf lx x q els leaves | els -> { Up(c) |-> (fresh "v" q | c) -> Fallback.Fall ; Down |-> () -> Fallback.Stop }) -> Core.CSwitch;
+  (x -> coreVar | ks -> armsOf lx x q els leaves | els -> { Up(c) |-> (fresh "v" q | c) -> Fallback.Fall ; Down |-> () -> Fallback.Stop }) -> Core.CSwitch;
 
 armsOf lx x q els leaves := _ -> numbered -> map (armAt lx x q els leaves);
 armAt lx x q els leaves := _ -> (i | k) |-> k -> (s | t) |-> q -> childAt i -> r |-> fresh "b" r -> b |->
@@ -328,12 +324,12 @@ armAt lx x q els leaves := _ -> (i | k) |-> k -> (s | t) |-> q -> childAt i -> r
 (* ---- 定義 ---- *)
 
 lambdas : Str* => Core => Core;
-rec lambdas xs := _ -> body |-> xs -> (:)? -> { Up(h | t) |-> body -> lambdas t -> cfn h ; Down |-> body };
+rec lambdas xs := _ -> body |-> xs -> (:)? -> { Up(h | t) |-> body -> lambdas t -> coreLam h ; Down |-> body };
 
 (* 定義 1 つの値。本体が _ を使うなら、入力の引数を 1 つ足す *)
 lowerDef : Lx => Int => Str* => Expr Span => Core;
 lowerDef lx d ps body := <d> -> p |-> lx -> withNames ps -> lx2 |-> body -> usesInput? -> {
-  Up |-> fresh "in" p -> x |-> body -> lowerE lx2 (x -> Flow.Flowing) p -> lambdas (ps -> appendTo <x>) ;
+  Up |-> fresh "in" p -> x |-> body -> lowerE lx2 (x -> Flow.Flowing) p -> lambdas (ps ++ <x>) ;
   Down |-> body -> lowerE lx2 (() -> Flow.Dry) p -> lambdas ps
 };
 
@@ -376,19 +372,19 @@ lowerDecls : Note* => Int => Walk => (Decl Span)* => Group*;
 rec lowerDecls nts d w := _ -> (:)? -> {
   Up(h | rest) |-> w -> { Walk(scope | pending | out) |-> h -> {
     DRecGroup(ns) |-> ns -> twoOrMore? -> {
-      Up |-> rest -> lowerDecls nts (d + 1) ((scope | pending -> appendTo <(ns | <>)> | out) -> Walk.Walk) ;
+      Up |-> rest -> lowerDecls nts (d + 1) ((scope | pending ++ <(ns | <>)> | out) -> Walk.Walk) ;
       Down |-> rest -> lowerDecls nts (d + 1) w
     } ;
     DDef(n | r | ps | body) |-> pending -> groupWith n -> {
-      Up(ns | got) |-> (scope -> appendTo ns | nts) -> Lx.Lx -> lx |-> (n | body -> lowerDef lx d ps) -> Def.Def -> nd |->
-        (got -> appendTo <nd>) -> got2 |-> inOrder ns got2 -> {
-          Up(ds) |-> (scope -> appendTo ns | pending -> otherGroups n | out -> appendTo <ds -> Group.Rec>) -> Walk.Walk ;
-          Down |-> (scope | (pending -> otherGroups n) -> appendTo <(ns | got2)> | out) -> Walk.Walk
+      Up(ns | got) |-> (scope ++ ns | nts) -> Lx.Lx -> lx |-> (n | body -> lowerDef lx d ps) -> Def.Def -> nd |->
+        (got ++ <nd>) -> got2 |-> inOrder ns got2 -> {
+          Up(ds) |-> (scope ++ ns | pending -> otherGroups n | out ++ <ds -> Group.Rec>) -> Walk.Walk ;
+          Down |-> (scope | (pending -> otherGroups n) ++ <(ns | got2)> | out) -> Walk.Walk
         } -> w2 |-> rest -> lowerDecls nts (d + 1) w2 ;
       Down |-> r -> {
         Recursive |-> ((n | scope) -> (:) | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Rec ;
         NotRecursive |-> (scope | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Plain
-      } -> g |-> rest -> lowerDecls nts (d + 1) (((n | scope) -> (:) | pending | out -> appendTo <g>) -> Walk.Walk)
+      } -> g |-> rest -> lowerDecls nts (d + 1) (((n | scope) -> (:) | pending | out ++ <g>) -> Walk.Walk)
     } ;
     else |-> rest -> lowerDecls nts (d + 1) w
   } } ;
@@ -398,25 +394,25 @@ rec lowerDecls nts d w := _ -> (:)? -> {
 (* ---- 標準の関数(cotta の prelude.sara の rec の組)。畳んだ形の Core で持つ ---- *)
 
 unconsArm : Str => Str => Core => Core => Core;
-unconsArm xs p body fb := cguard1 (() -> Test.Uncons) <xs -> cv> p (copen <"h", "t"> (p -> cv) body) fb;
+unconsArm xs p body fb := coreGuard1 (() -> Test.Uncons) <xs -> coreVar> p (coreOpen <"h", "t"> (p -> coreVar) body) fb;
 
 recDef : Str => Core => Group;
 recDef n c := <(n | c) -> Def.Def> -> Group.Rec;
 
 preludeCore : Group*;
 preludeCore := <
-  recDef "map" (cfn "f" (cfn "in" (unconsArm "in" "p"
-    (cop (() -> Prim.Cons) <cap ("f" -> cv) ("h" -> cv), cap (cap ("map" -> cv) ("f" -> cv)) ("t" -> cv)>)
+  recDef "map" (coreLam "f" (coreLam "in" (unconsArm "in" "p"
+    (corePrim (() -> Prim.Cons) <coreApp ("f" -> coreVar) ("h" -> coreVar), coreApp (coreApp ("map" -> coreVar) ("f" -> coreVar)) ("t" -> coreVar)>)
     (<> -> Core.CList)))),
-  recDef "std'append" (cfn "in" (copen <"xs", "ys"> ("in" -> cv) (unconsArm "xs" "p"
-    (cop (() -> Prim.Cons) <"h" -> cv, cap ("std'append" -> cv) (<"t" -> cv, "ys" -> cv> -> Core.CTuple)>)
-    ("ys" -> cv)))),
-  recDef "fold_left" (cfn "z" (cfn "step" (cfn "in" (unconsArm "in" "p"
-    (cap (cap (cap ("fold_left" -> cv) (cap ("step" -> cv) (<"h" -> cv, "z" -> cv> -> Core.CTuple))) ("step" -> cv)) ("t" -> cv))
-    ("z" -> cv))))),
-  recDef "fold_right" (cfn "arms" (cfn "in" (unconsArm "in" "p"
-    (cap ((1 | "arms" -> cv) -> Core.CProj) (<"h" -> cv, cap (cap ("fold_right" -> cv) ("arms" -> cv)) ("t" -> cv)> -> Core.CTuple))
-    (cap ((2 | "arms" -> cv) -> Core.CProj) cunit))))
+  recDef "std'append" (coreLam "in" (coreOpen <"xs", "ys"> ("in" -> coreVar) (unconsArm "xs" "p"
+    (corePrim (() -> Prim.Cons) <"h" -> coreVar, coreApp ("std'append" -> coreVar) (<"t" -> coreVar, "ys" -> coreVar> -> Core.CTuple)>)
+    ("ys" -> coreVar)))),
+  recDef "fold_left" (coreLam "z" (coreLam "step" (coreLam "in" (unconsArm "in" "p"
+    (coreApp (coreApp (coreApp ("fold_left" -> coreVar) (coreApp ("step" -> coreVar) (<"h" -> coreVar, "z" -> coreVar> -> Core.CTuple))) ("step" -> coreVar)) ("t" -> coreVar))
+    ("z" -> coreVar))))),
+  recDef "fold_right" (coreLam "arms" (coreLam "in" (unconsArm "in" "p"
+    (coreApp ((1 | "arms" -> coreVar) -> Core.CProj) (<"h" -> coreVar, coreApp (coreApp ("fold_right" -> coreVar) ("arms" -> coreVar)) ("t" -> coreVar)> -> Core.CTuple))
+    (coreApp ((2 | "arms" -> coreVar) -> Core.CProj) coreUnit))))
 >;
 
 preludeNames : Str*;
@@ -424,4 +420,4 @@ preludeNames := <"map", "std'append", "fold_left", "fold_right">;
 
 (* プログラム全体を Core にする。ds は、型の検査に渡したのと同じ宣言の並び(std と preludeSrc が前)、nts はその結果 *)
 lowerProgram : Note* => (Decl Span)* => Group*;
-lowerProgram nts := _ -> ds |-> preludeCore -> appendTo (ds -> lowerDecls nts 1 ((preludeNames | <> | <>) -> Walk.Walk));
+lowerProgram nts := _ -> ds |-> preludeCore ++ (ds -> lowerDecls nts 1 ((preludeNames | <> | <>) -> Walk.Walk));

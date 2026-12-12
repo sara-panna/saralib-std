@@ -48,11 +48,11 @@ goCore := _ -> src |-> <"(*# core #*)", preludeSrc, src> -> join "\n" -> lowered
 色 : Str;
 色 := "type 色 := Red +| Green Int +| Blue;\n";
 
-main := <
+main := (<
   "f : Int => Int;\nf := _ -> x |-> x * 2 + 1;\nmain := (3 -> f | 7 / 2 | 2 - 5);",
   <色, "name : 色 => Str;\nname := _ -> { Green(n) |-> \"緑\" ; else |-> \"ほか\" };\nmain := (色.Green 3 -> name | () -> 色.Blue -> name);"> -> concat,
   "add : (Int | Int) => Int;\nadd := _ -> (a | b) |-> a + b;\nsum : Int* => Int;\nsum := _ -> fold_left 0 add;\nmain := <1, 2, 3> -> sum;",
   "inc : Int => Int;\ninc := _ -> x |-> x + 1;\nmain := ((1 | 2) -> eachLane inc | <1, 2> -> map inc);",
   "half? : Int => u'Int +| d'Str;\nhalf? := _ -> { (_ = 0)? -> \"零\" -> inD ; else -> _ / 2 -> inU };\nq : Int => u'Int +| d'Str;\nq := _ -> half? ->? half?;\nmain := (8 -> q | 0 -> q);",
   "n : Str;\nn := \"3\";\nmain := (<\"a\", \"b\"> ++ <\"c\"> | f\"x{n}y\");"
-> -> map go -> appendTo <"hd : Int* => Int;\nhd := fn [ xs |-> xs -> uncons ( fn [ p |-> p.1 ] | fn [ () |-> 0 ] ) ];\n%a := 4;\nmain := (<5, 6> -> hd | <> -> hd | %a);" -> goCore>;
+> -> map go) ++ <"hd : Int* => Int;\nhd := fn [ xs |-> xs -> uncons ( fn [ p |-> p.1 ] | fn [ () |-> 0 ] ) ];\n%a := 4;\nmain := (<5, 6> -> hd | <> -> hd | %a);" -> goCore>;

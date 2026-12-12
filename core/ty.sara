@@ -53,15 +53,9 @@ numeric? : Str => u'Str +| d'Str;
 numeric? := _ -> oneOf? numeric;
 
 
-nth : Int => A* => u'A +| d'Missing;
-rec nth i := _ -> (:)? -> {
-  Up(h | t) |-> { (i = 1)? -> h -> inU ; else -> t -> nth (i - 1) } ;
-  Down |-> () -> Missing.Missing -> inD
-};
-
-lookup : Str => (Str | Ty)* => u'Ty +| d'Missing;
-rec lookup x := _ -> (:)? -> {
-  Up(p | rest) |-> p -> (k | t) |-> { (k = x)? -> t -> inU ; else -> rest -> lookup x } ;
+nth? : Int => A* => u'A +| d'Missing;
+rec nth? i := _ -> (:)? -> {
+  Up(h | t) |-> { (i = 1)? -> h -> inU ; else -> t -> nth? (i - 1) } ;
   Down |-> () -> Missing.Missing -> inD
 };
 
@@ -77,9 +71,9 @@ rec boundTo n := _ -> (:)? -> {
 };
 
 (* 決まった型変数をたどって、いちばん先の型にする *)
-prune : Subst => Ty => Ty;
-rec prune st := _ -> t |-> t -> {
-  TVar(n) |-> st -> { Subst(bs | ns) |-> bs -> boundTo n -> { Up(u) |-> u -> prune st ; Down |-> t } } ;
+follow : Subst => Ty => Ty;
+rec follow st := _ -> t |-> t -> {
+  TVar(n) |-> st -> { Subst(bs | ns) |-> bs -> boundTo n -> { Up(u) |-> u -> follow st ; Down |-> t } } ;
   else |-> t
 };
 
@@ -98,7 +92,7 @@ notesOf := _ -> { Subst(bs | ns) |-> ns };
 
 (* まだ決まっていない型変数なら上。どちらも t を運ぶ *)
 unbound? : Subst => Ty => u'Ty +| d'Ty;
-unbound? st := _ -> t |-> t -> prune st -> { TVar(n) |-> t -> inU ; else |-> t -> inD };
+unbound? st := _ -> t |-> t -> follow st -> { TVar(n) |-> t -> inU ; else |-> t -> inD };
 
 (* 型のすぐ内側の型 *)
 kidsOf : Ty => Ty*;
@@ -114,7 +108,7 @@ kidsOf := _ -> {
 
 (* 型変数 n が、型 t の中に出てくれば上 *)
 occurs? : Subst => Int* => Ty => u'Ty +| d'Ty;
-rec occurs? st n := _ -> t |-> t -> prune st -> p |-> p -> {
+rec occurs? st n := _ -> t |-> t -> follow st -> p |-> p -> {
   TVar(m) |-> { (m = n)? -> t -> inU ; else -> t -> inD } ;
   else |-> p -> kidsOf -> find? (occurs? st n) -> carrying t
 };
@@ -122,7 +116,7 @@ rec occurs? st n := _ -> t |-> t -> prune st -> p |-> p -> {
 (* 下のレーンの並びの中から、名前が n の型を探す *)
 laneNamed : Subst => Str => Ty* => u'Ty +| d'Missing;
 rec laneNamed st n := _ -> (:)? -> {
-  Up(x | rest) |-> x -> prune st -> {
+  Up(x | rest) |-> x -> follow st -> {
     TCon(m | ys) |-> { (m = n)? -> x -> inU ; else -> rest -> laneNamed st n } ;
     else |-> rest -> laneNamed st n
   } ;
@@ -136,7 +130,7 @@ and unifyCon? : (Str | Ty*) => (Str | Ty*) => Subst => u'Subst +| d'Clash
 and unifyAll? : Ty* => Ty* => Subst => u'Subst +| d'Clash
 and unifyLaneCon? : Ty* => Ty => Subst => u'Subst +| d'Clash;
 
-unify? a b := _ -> st |-> st -> unifyPruned? (a -> prune st) (b -> prune st);
+unify? a b := _ -> st |-> st -> unifyPruned? (a -> follow st) (b -> follow st);
 unifyPruned? a b := _ -> st |-> a -> {
   TVar(n) |-> st -> unifyVar? n b ;
   else |-> b -> {
@@ -195,13 +189,13 @@ unifyOr? a b := _ -> st |-> st -> unify? a b -> { Up(s) |-> s -> inU ; Down |-> 
 (* ---- 下のレーンの並び ---- *)
 
 lanesOf : Subst => Ty => Ty*;
-lanesOf st := _ -> prune st -> t |-> t -> { TLane(l) |-> l ; else |-> <t> };
+lanesOf st := _ -> follow st -> t |-> t -> { TLane(l) |-> l ; else |-> <t> };
 
 (* 同じ型として数えるなら上(b を運ぶ)。決まっていない型変数どうしは、同じとして数える *)
 rec sameKey? : Subst => Ty => Ty => u'Ty +| d'Ty
 and sameKeys? : Subst => Ty* => Ty* => u'Ty* +| d'Ty*
 and pairSame? : Subst => (Ty | Ty) => u'Ty +| d'Ty;
-sameKey? st a := _ -> b |-> (a -> prune st | b -> prune st) -> (x | y) |-> x -> {
+sameKey? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -> {
   TVar(n) |-> y -> { TVar(m) |-> b -> inU ; else |-> b -> inD } ;
   TGen(n) |-> y -> { TGen(m) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
   TCon(n | xs) |-> y -> {
@@ -223,7 +217,7 @@ pairSame? st := _ -> (y | x) |-> y -> sameKey? st x;
 
 (* 並べる順の頭の名前 *)
 headName : Subst => Ty => Str;
-rec headName st := _ -> prune st -> {
+rec headName st := _ -> follow st -> {
   TVar(n) |-> "?" ;
   TGen(n) |-> n ;
   TCon(n | xs) |-> n ;
@@ -250,10 +244,8 @@ dropSame st x := _ -> drop (sameKey? st x);
 dedup : Subst => Ty* => Ty*;
 rec dedup st := _ -> (:)? -> { Up(h | t) |-> (h | t -> dropSame st h -> dedup st) -> (:) ; Down |-> <> };
 
-appendTo : A* => A* => A*;
-rec appendTo ys := _ -> (:)? -> { Up(h | t) |-> (h | t -> appendTo ys) -> (:) ; Down |-> ys };
 flatLanes : Subst => Ty* => Ty*;
-rec flatLanes st := _ -> (:)? -> { Up(h | t) |-> h -> lanesOf st -> appendTo (t -> flatLanes st) ; Down |-> <> };
+rec flatLanes st := _ -> (:)? -> { Up(h | t) |-> (h -> lanesOf st) ++ (t -> flatLanes st) ; Down |-> <> };
 
 (* 下のレーンの集まりを作る。1 つだけなら、その型そのもの *)
 mkLane : Subst => Ty* => Ty;
@@ -264,7 +256,7 @@ mkLane st := _ -> flatLanes st -> dedup st -> sortLane st -> l |-> l -> (:)? -> 
 
 (* 下のレーンの中身 got が、want の並びの中にあるか。同じ名前の型と合わせる *)
 headSame? : Subst => Ty => Ty => u'Ty +| d'Ty;
-headSame? st a := _ -> b |-> (a -> prune st | b -> prune st) -> (x | y) |-> x -> {
+headSame? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -> {
   TCon(n | xs) |-> y -> { TCon(m | ys) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
   else |-> y -> sameKey? st x -> carrying b
 };
@@ -296,7 +288,7 @@ lowerFits? wd gd := _ -> st |-> <wd, gd> -> find? (unbound? st) -> {
 
 (* want(シグネチャなど、受ける側)に got(式)が入るか。2 レールの下のレーンは、got の並びが want に含まれればよい *)
 fits? : Ty => Ty => Subst => u'Subst +| d'Problem;
-rec fits? want got := _ -> st |-> (want -> prune st | got -> prune st) -> (w | g) |-> w -> {
+rec fits? want got := _ -> st |-> (want -> follow st | got -> follow st) -> (w | g) |-> w -> {
   TSum(wu | wd) |-> g -> {
     TSum(gu | gd) |-> st -> fits? wu gu ->? lowerFits? wd gd ;
     else |-> st -> unifyOr? w g
@@ -307,14 +299,14 @@ rec fits? want got := _ -> st |-> (want -> prune st | got -> prune st) -> (w | g
    2 レールなら、上は同じ型、下は並びを足し合わせる *)
 
 (* 2 レールの型なら上 *)
-sum? : Subst => Ty => u'Ty +| d'Ty;
-sum? st := _ -> t |-> t -> prune st -> { TSum(u | d) |-> t -> inU ; else |-> t -> inD };
+twoRail? : Subst => Ty => u'Ty +| d'Ty;
+twoRail? st := _ -> t |-> t -> follow st -> { TSum(u | d) |-> t -> inU ; else |-> t -> inD };
 
 (* 上をそろえ、下を集める。downs は新しいものが先 *)
 rec gatherSums? : Ty => Ty* => Ty* => Subst => u'(Ty* | Subst) +| d'Problem
 and gatherAfter? : Ty => Ty* => Ty => Ty* => Subst => u'(Ty* | Subst) +| d'Problem;
 gatherSums? up downs ts := _ -> st |-> ts -> (:)? -> {
-  Up(t | rest) |-> t -> prune st -> {
+  Up(t | rest) |-> t -> follow st -> {
     TSum(u | d) |-> st -> unifyOr? up u ->? gatherAfter? up downs d rest ;
     else |-> st -> gatherSums? up downs rest
   } ;
@@ -347,7 +339,7 @@ joinSums? ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
 (* 枝の型 ts を 1 つにまとめて、r にする。up と down は、2 レールのときに使う型変数 *)
 join? : Ty* => Ty => Ty => Ty => Subst => u'Subst +| d'Problem;
 join? ts r up down := _ -> st |-> ts -> drop (unbound? st) -> known |-> known -> (:)? -> {
-  Up(k | ks) |-> known -> each? (sum? st) -> {
+  Up(k | ks) |-> known -> each? (twoRail? st) -> {
     Up |-> st -> gatherSums? up <> known ->? joinSums? ts r up down ;
     Down |-> st -> unifyEach? k ts ->? unifyOr? r k
   } ;
@@ -367,7 +359,7 @@ varAt k := _ -> (k | _) -> (:) -> Ty.TVar;
 rec inst : Int* => Ty => (Str | Ty)* => (Ty | (Str | Ty)*)
 and instAll : Int* => Ty* => (Str | Ty)* => (Ty* | (Str | Ty)*);
 inst at t := _ -> table |-> t -> {
-  TGen(n) |-> table -> lookup n -> {
+  TGen(n) |-> table -> lookup? n -> {
     Up(v) |-> (v | table) ;
     Down |-> ((table -> count) + 1 | at) -> (:) -> Ty.TVar -> v |-> (v | (n | v) -> consTo table)
   } ;

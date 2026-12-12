@@ -75,7 +75,7 @@ rec gapOfSum arms name := _ -> (:)? -> {
 
 gapOfLane : Arm* => Ctor* => Subst => Ty* => Uncovered;
 rec gapOfLane arms cs st := _ -> (:)? -> {
-  Up(t | rest) |-> t -> prune st -> {
+  Up(t | rest) |-> t -> follow st -> {
     TCon(n | xs) |-> cs -> gapOfSum arms n -> { GapAt(c) |-> c -> Uncovered.GapAt ; NoGap |-> rest -> gapOfLane arms cs st } ;
     else |-> rest -> gapOfLane arms cs st
   } ;
@@ -84,7 +84,7 @@ rec gapOfLane arms cs st := _ -> (:)? -> {
 
 (* 最初の和(標準の二択)の番号は 1。上はタグ 1、下はタグ 2 *)
 missingArms : Ctor* => Arm* => Subst => Ty => Uncovered;
-missingArms cs arms st := _ -> prune st -> {
+missingArms cs arms st := _ -> follow st -> {
   TSum(u | d) |-> 1 -> hasArm? arms 1 -> {
     Down |-> cs -> nameOf 1 1 -> Uncovered.GapAt ;
     Up |-> 2 -> hasArm? arms 1 -> { Down |-> cs -> nameOf 1 2 -> Uncovered.GapAt ; Up |-> () -> Uncovered.NoGap }
@@ -96,7 +96,7 @@ missingArms cs arms st := _ -> prune st -> {
 
 (* 型に関数が入っていれば上(関数は比べられない) *)
 hasFun? : Subst => Ty => u'Ty +| d'Ty;
-rec hasFun? st := _ -> t |-> t -> prune st -> p |-> p -> {
+rec hasFun? st := _ -> t |-> t -> follow st -> p |-> p -> {
   TFun(a | b) |-> t -> inU ;
   else |-> p -> kidsOf -> find? (hasFun? st) -> carrying t
 };
@@ -113,21 +113,6 @@ oneSum? := _ -> as |-> as -> (:)? -> {
 
 resultOf : Ty => Ty;
 resultOf := _ -> t |-> t -> { TFun(p | r) |-> r ; else |-> t };
-
-one : A* => u'A +| d'Missing;
-one := _ -> (:)? -> {
-  Up(a | r) |-> r -> (:)? -> { Up(b | more) |-> () -> Missing.Missing -> inD ; Down |-> a -> inU } ;
-  Down |-> () -> Missing.Missing -> inD
-};
-
-two : A* => u'(A | A) +| d'Missing;
-two := _ -> (:)? -> {
-  Up(a | r) |-> r -> (:)? -> {
-    Up(b | rest) |-> rest -> (:)? -> { Up(x | more) |-> () -> Missing.Missing -> inD ; Down |-> (a | b) -> inU } ;
-    Down |-> () -> Missing.Missing -> inD
-  } ;
-  Down |-> () -> Missing.Missing -> inD
-};
 
 arith? : Prim => u'Prim +| d'Prim;
 arith? := _ -> p |-> p -> { Cons |-> p -> inD ; else |-> p -> inU };
@@ -166,27 +151,21 @@ type CheckScope := CheckScope ((Str | Ty)* | (Str | Ty)* | Ctor* | Subst);
 withLocal : Str => Ty => CheckScope => CheckScope;
 withLocal x t := _ -> { CheckScope(ls | ks | cs | st) |-> ((x | t) -> consTo ls | ks | cs | st) -> CheckScope.CheckScope };
 
-zipNames : Str* => Ty* => (Str | Ty)*;
-rec zipNames xs := _ -> ts |-> xs -> (:)? -> {
-  Up(x | xr) |-> ts -> (:)? -> { Up(t | tr) |-> ((x | t) | tr -> zipNames xr) -> (:) ; Down |-> <> } ;
-  Down |-> <>
-};
-
 withLocals : Str* => Ty* => CheckScope => CheckScope;
-withLocals xs ts := _ -> { CheckScope(ls | ks | cs | st) |-> (ts -> zipNames xs -> appendTo ls | ks | cs | st) -> CheckScope.CheckScope };
+withLocals xs ts := _ -> { CheckScope(ls | ks | cs | st) |-> ((xs -> zip ts) ++ ls | ks | cs | st) -> CheckScope.CheckScope };
 
 ctorsOf : CheckScope => Ctor*;
 ctorsOf := _ -> { CheckScope(ls | ks | cs | st) |-> cs };
 
 shapeOf : CheckScope => Ty => Ty;
-shapeOf sc := _ -> t |-> sc -> { CheckScope(ls | ks | cs | st) |-> t -> prune st };
+shapeOf sc := _ -> t |-> sc -> { CheckScope(ls | ks | cs | st) |-> t -> follow st };
 
 one1 : A => A*;
 one1 := _ -> x |-> <x>;
 
 (* 後に並べる: later -> after earlier は、earlier の後に later *)
 after : A* => A* => A*;
-after earlier := _ -> later |-> earlier -> appendTo later;
+after earlier := _ -> later |-> earlier ++ later;
 
 fail : Str => Item*;
 fail := _ -> Problem.Unknown -> Item.Fail -> one1;
@@ -205,9 +184,9 @@ and guardArms : CheckScope => Int => Int* => GArm* => (Ty* | Item*)
 and bindOf : CheckScope => Test => Int* => Core* => (Ty | Item*);
 
 gather sc p := _ -> {
-  CVar(x) |-> sc -> { CheckScope(ls | ks | cs | st) |-> ls -> lookup x -> {
+  CVar(x) |-> sc -> { CheckScope(ls | ks | cs | st) |-> ls -> lookup? x -> {
     Up(t) |-> (t | <>) ;
-    Down |-> ks -> lookup x -> {
+    Down |-> ks -> lookup? x -> {
       Up(t) |-> (t -> instantiate 0 p | <>) ;
       Down |-> (p -> varAt 0 | "var" -> fail)
     }
@@ -253,16 +232,16 @@ gather sc p := _ -> {
     else |-> (p -> varAt 0 | "lam" -> fail)
   } ;
   CPrim(op | args) |-> op -> unaryOf -> {
-    Up(want | res) |-> args -> one -> {
+    Up(want | res) |-> args -> only? -> {
       Up(a) |-> (res | a -> check sc want (p -> childAt 1)) ;
       Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
     } ;
     Down |-> op -> arith? -> {
-      Up |-> args -> two -> {
+      Up |-> args -> pair? -> {
         Up(a | b) |-> (intTy | b -> check sc intTy (p -> childAt 2) -> after (a -> check sc intTy (p -> childAt 1))) ;
         Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
       } ;
-      Down |-> args -> two -> {
+      Down |-> args -> pair? -> {
         Up(h | t) |-> h -> gather sc (p -> childAt 1) -> (th | ih) |->
           (th -> Ty.TList | t -> check sc (th -> Ty.TList) (p -> childAt 2) -> after ih) ;
         Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
@@ -339,23 +318,23 @@ guardArms sc i p := _ -> (:)? -> {
 (* 腕が受け取るものの型。比べるテストは ()、Uncons は (先頭 | 残り)、
    UnconsScalar は (先頭の Char | 残りの Str)、SliceSpan は切り出した Str、FromCodePoint は Char *)
 bindOf sc t q := _ -> args |-> t -> {
-  Uncons |-> args -> one -> {
+  Uncons |-> args -> only? -> {
     Up(xs) |-> q -> varAt 0 -> el |-> (<el, el -> Ty.TList> -> Ty.TTup | xs -> check sc (el -> Ty.TList) (q -> childAt 1)) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
-  UnconsScalar |-> args -> one -> {
+  UnconsScalar |-> args -> only? -> {
     Up(s) |-> (<charTy, strTy> -> Ty.TTup | s -> check sc strTy (q -> childAt 1)) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
-  FromCodePoint |-> args -> one -> {
+  FromCodePoint |-> args -> only? -> {
     Up(n) |-> (charTy | n -> check sc intTy (q -> childAt 1)) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
-  SliceSpan |-> args -> two -> {
+  SliceSpan |-> args -> pair? -> {
     Up(s | sp) |-> (strTy | sp -> check sc (<intTy, intTy> -> Ty.TTup) (q -> childAt 2) -> after (s -> check sc strTy (q -> childAt 1))) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
   } ;
-  else |-> args -> two -> {
+  else |-> args -> pair? -> {
     Up(a | b) |-> a -> gather sc (q -> childAt 1) -> (ta | ia) |-> b -> gather sc (q -> childAt 2) -> (tb | ib) |->
       (unitTy | <(t | ta | tb) -> Item.Compare> -> after ib -> after ia) ;
     Down |-> args -> gatherAll sc 1 q -> (ts | is) |-> (q -> varAt 0 | is)
@@ -367,7 +346,7 @@ bindOf sc t q := _ -> args |-> t -> {
 (* 流れてくる値の型と、枝の構成子の和(rs)を合わせる。2 つ以上の和が並ぶなら、流れてくる値は下のレーンの並び *)
 fitFlow? : Arm* => Ty => Ty* => Subst => u'Subst +| d'Problem;
 fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
-  Up |-> ts -> prune st -> {
+  Up |-> ts -> follow st -> {
     TLane(l) |-> st -> laneFits? ts (rs -> mkLane st) ;
     else |-> rs -> (:)? -> { Up(r | more) |-> st -> unifyOr? ts r ; Down |-> st -> inU }
   } ;
@@ -380,7 +359,7 @@ fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
 alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
 rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
-  Up(res | rest) |-> <ts, res> -> each? (sum? st) -> {
+  Up(res | rest) |-> <ts, res> -> each? (twoRail? st) -> {
     Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
     Down |-> st -> alignSums? ts rest
   } ;
@@ -399,7 +378,7 @@ covered? cs as ts cov := _ -> st |-> ts -> unbound? st -> {
 compared? : Test => Ty => Ty => Subst => u'Subst +| d'Problem;
 compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
   Down |-> () -> Problem.CompareDifferent -> problem ;
-  Up(s2) |-> ta -> prune s2 -> pa |-> pa -> {
+  Up(s2) |-> ta -> follow s2 -> pa |-> pa -> {
     TVar(n) |-> "compare" -> Problem.Unknown -> problem ;
     else |-> t -> {
       Eq |-> pa -> hasFun? s2 -> { Up |-> () -> Problem.CompareFunction -> problem ; Down |-> s2 -> inU } ;
@@ -422,18 +401,18 @@ step? cs item := _ -> st |-> item -> {
   Same(a | b) |-> st -> unifyOr? a b ;
   Fits(w | g) |-> st -> fits? w g ;
   Fail(pr) |-> pr -> problem ;
-  Pick(i | tt | r) |-> tt -> prune st -> {
-    TTup(l) |-> l -> nth i -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
+  Pick(i | tt | r) |-> tt -> follow st -> {
+    TTup(l) |-> l -> nth? i -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
     TVar(n) |-> "proj" -> Problem.Unknown -> problem ;
     else |-> () -> Problem.Mismatch -> problem
   } ;
-  Unpack(n | tt | vs) |-> tt -> prune st -> {
+  Unpack(n | tt | vs) |-> tt -> follow st -> {
     TTup(l) |-> { ((l -> count) = n)? -> st -> unify? (vs -> Ty.TTup) (l -> Ty.TTup) -> { Up(s1) |-> s1 -> inU ; Down |-> () -> Problem.Mismatch -> problem } ;
                   else -> () -> Problem.OpenCount -> problem } ;
     TVar(m) |-> { (n = 0)? -> st -> unifyOr? tt unitTy ; else -> "open" -> Problem.Unknown -> problem } ;
     else |-> () -> Problem.Mismatch -> problem
   } ;
-  Call(tf | ta | r) |-> tf -> prune st -> {
+  Call(tf | ta | r) |-> tf -> follow st -> {
     TFun(pa | res) |-> st -> fits? pa ta ->? unifyOr? r res ;
     else |-> "call" -> Problem.Unknown -> problem
   } ;
@@ -475,7 +454,7 @@ topScope : Ctor* => (Str | Ty)* => Subst => CheckScope;
 topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> CheckScope.CheckScope;
 
 checkDef? : Ctor* => (Str | Ty)* => Grouped => Str => Core => Known => u'Known +| d'Failure;
-checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup x -> {
+checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup? x -> {
   Up(t) |-> st -> solve? cs (c -> check sc (t -> rigid) at) -> {
     Up(s1) |-> (ks | s1 | d + 1) -> Known.Known -> inU ;
     Down(p) |-> p -> failAt x

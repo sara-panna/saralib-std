@@ -6,7 +6,7 @@
      length、reverse、find?、noneOf?、each?、same?、flip、carrying、lookup?、zip、splitAt、only?、pair?
 
    map、fold_left、fold_right は、いまは cotta の prelude.sara にある(どこにも書かずに使える)。
-   ++ は仕様にあるが、cotta にはまだない。
+   ++ は仕様にあり、cotta では prelude の std'append を呼ぶ(core の中でも、リストをつなぐのはこれを使う)。
 
    条件は「センサー」で渡す: A => u'B +| d'C。上に出たものが「合う」、下が「合わない」。
    真偽の型は持たない(Core が真偽を持たないのと同じ考え)。 *)
