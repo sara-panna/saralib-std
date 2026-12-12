@@ -52,33 +52,28 @@ offset src := _ -> rest |-> (src -> lenBytes) - (rest -> lenBytes);
 (* ---- 字の種類 ---- *)
 
 (* 英字(大文字、小文字) *)
-latin? : Int => u'Int +| d'Int;
-latin? := _ -> any? <within? 65 90, within? 97 122>;
+latin? : Char => u'Char +| d'Char;
+latin? := _ -> any? <charIn? 'A' 'Z', charIn? 'a' 'z'>;
 
-(* 記号の区画(一般句読点から、CJK の記号と句読点まで) *)
-symbolBlock? : Int => u'Int +| d'Int;
-symbolBlock? := _ -> any? <within? 8192 11263, within? 12288 12351>;
-notSymbolBlock? : Int => u'Int +| d'Int;
+(* 記号の区画(一般句読点から補助の矢印と記号まで、CJK の記号と句読点) *)
+symbolBlock? : Char => u'Char +| d'Char;
+symbolBlock? := _ -> any? <charIn? '\u{2000}' '\u{2BFF}', charIn? '\u{3000}' '\u{303F}'>;
+notSymbolBlock? : Char => u'Char +| d'Char;
 notSymbolBlock? := _ -> symbolBlock? -> flip;
 
 (* ASCII の外で、記号の区画でもない字(漢字、かななど) *)
-wide? : Int => u'Int +| d'Int;
-wide? := _ -> all? <within? 128 1114111, notSymbolBlock?>;
-
-latinC? : Char => u'Char +| d'Char;
-latinC? := _ -> c |-> c -> codePoint -> latin? -> carrying c;
-wideC? : Char => u'Char +| d'Char;
-wideC? := _ -> c |-> c -> codePoint -> wide? -> carrying c;
+wide? : Char => u'Char +| d'Char;
+wide? := _ -> all? <charIn? '\u{80}' '\u{10FFFF}', notSymbolBlock?>;
 
 nameStart? : Char => u'Char +| d'Char;
-nameStart? := _ -> any? <latinC?, same? '_', wideC?>;
+nameStart? := _ -> any? <latin?, same? '_', wide?>;
 
 nameCont? : Char => u'Char +| d'Char;
 nameCont? := _ -> any? <nameStart?, digit?, same? '\''>;
 
 (* 数の字句にくっつく字: 英数字と _ *)
 wordC? : Char => u'Char +| d'Char;
-wordC? := _ -> any? <digit?, same? '_', latinC?>;
+wordC? := _ -> any? <digit?, same? '_', latin?>;
 
 space? : Char => u'Char +| d'Char;
 (* 空白、タブ、CR、LF。CR には \r の書き方がないので \u{D} と書く *)
@@ -117,18 +112,15 @@ symbolAt? := _ -> s |-> symbols -> find? (symHit s);
 maxInt := 9223372036854775807;
 
 (* 1 字の値(36 進まで)。数字でも英字でもなければ Down *)
-(* TODO: 48、58、65、91、97、123 は '0' ':' 'A' '[' 'a' '{' のコードポイントだが、数だけでは読みにくい。
-   コメントで字を書き添えるか、'0' -> codePoint のような値をいったんローカルの名前に束ねて、読みやすくする *)
+(* 値を持つ字の区間: (最初の字 | 最後の字 | 最初の字の値) *)
+digitRanges : (Char | Char | Int)*;
+digitRanges := <('0' | '9' | 0), ('A' | 'Z' | 10), ('a' | 'z' | 10)>;
+
+digitIn? : Char => (Char | Char | Int) => u'Int +| d'();
+digitIn? c := _ -> (lo | hi | v) |-> c -> charIn? lo hi -> { Up |-> v + (c -> stepsFrom lo) -> inU ; Down |-> () -> inD };
+
 digitValue? : Char => u'Int +| d'();
-digitValue? := _ -> codePoint -> n |-> {
-  (n < 48)? -> () -> inD ;
-  (n < 58)? -> n - 48 -> inU ;
-  else -> {
-    (n < 65)? -> () -> inD ;
-    (n < 91)? -> n - 55 -> inU ;
-    else -> { (n < 97)? -> () -> inD ; (n < 123)? -> n - 87 -> inU ; else -> () -> inD }
-  }
-};
+digitValue? := _ -> c |-> digitRanges -> find? (digitIn? c);
 
 (* 1 字ずつ足す。_ は飛ばす。base に合わない字やあふれは Down *)
 addDigit : Int => (Char | u'Int +| d'()) => u'Int +| d'();
@@ -194,10 +186,10 @@ hexScalar? := _ -> s |-> s -> dropBytes 1 -> body |-> body -> skipWhile notClose
 escape? : Str => u'(Str | Str) +| d'Str;
 escape? := _ -> s |-> s -> unconsScalar? -> {
   Down |-> "エスケープが途中で終わっています" -> inD ;
-  Up(e | rest) |-> e -> codePoint -> k |-> {
-    (k = 110)? -> ("\n" | rest) -> inU ;
-    (k = 116)? -> ("\t" | rest) -> inU ;
-    (k = 117)? -> rest -> startsWith? "{" -> { Up |-> rest -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
+  Up(e | rest) |-> {
+    (e = 'n')? -> ("\n" | rest) -> inU ;
+    (e = 't')? -> ("\t" | rest) -> inU ;
+    (e = 'u')? -> rest -> startsWith? "{" -> { Up |-> rest -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
     else -> (rest -> between s | rest) -> inU
   }
 };
@@ -206,9 +198,9 @@ escape? := _ -> s |-> s -> unconsScalar? -> {
 strBody? : Str* => Str => u'(Str | Str) +| d'Str;
 rec strBody? ps := _ -> s |-> s -> unconsScalar? -> {
   Down |-> "文字列が閉じていません" -> inD ;
-  Up(c | rest) |-> c -> codePoint -> k |-> {
-    (k = 34)? -> (ps -> reverse -> concat | rest) -> inU ;
-    (k = 92)? -> rest -> escape? -> { Up(t | r) |-> r -> strBody? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
+  Up(c | rest) |-> {
+    (c = '"')? -> (ps -> reverse -> concat | rest) -> inU ;
+    (c = '\\')? -> rest -> escape? -> { Up(t | r) |-> r -> strBody? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
     else -> rest -> strBody? ((rest -> between s | ps) -> (:))
   }
 };
@@ -230,10 +222,10 @@ closeChar? := _ -> (t | r) |-> r -> startsWith? "'" -> {
 charLit? : Str => u'(Char | Str) +| d'Str;
 charLit? := _ -> s |-> s -> unconsScalar? -> {
   Down |-> noChar -> inD ;
-  Up(c | rest) |-> c -> codePoint -> k |-> {
-    (k = 39)? -> noChar -> inD ;
-    (k = 10)? -> noChar -> inD ;
-    (k = 92)? -> rest -> escape? ->? closeChar? ;
+  Up(c | rest) |-> {
+    (c = '\'')? -> noChar -> inD ;
+    (c = '\n')? -> noChar -> inD ;
+    (c = '\\')? -> rest -> escape? ->? closeChar? ;
     else -> (rest -> between s | rest) -> closeChar?
   }
 };
@@ -284,14 +276,14 @@ rec plainLen n := _ -> s |-> s -> unconsScalar? -> {
 fText? : Str* => Str => u'(Str | FStop | Str) +| d'Str;
 rec fText? ps := _ -> s |-> s -> unconsScalar? -> {
   Down |-> unclosedF -> inD ;
-  Up(c | rest) |-> c -> codePoint -> k |-> {
-    (k = 34)? -> (ps -> reverse -> concat | () -> FStop.FEnd | rest) -> inU ;
-    (k = 92)? -> rest -> escape? -> { Up(t | r) |-> r -> fText? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
-    (k = 123)? -> rest -> startsWith? "{" -> {
+  Up(c | rest) |-> {
+    (c = '"')? -> (ps -> reverse -> concat | () -> FStop.FEnd | rest) -> inU ;
+    (c = '\\')? -> rest -> escape? -> { Up(t | r) |-> r -> fText? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
+    (c = '{')? -> rest -> startsWith? "{" -> {
       Up |-> rest -> dropBytes 1 -> fText? (("{" | ps) -> (:)) ;
       Down |-> (ps -> reverse -> concat | () -> FStop.FCode | rest) -> inU
     } ;
-    (k = 125)? -> rest -> startsWith? "}" -> {
+    (c = '}')? -> rest -> startsWith? "}" -> {
       Up |-> rest -> dropBytes 1 -> fText? (("}" | ps) -> (:)) ;
       Down |-> "f\"…\" の中で波括弧そのものを書くときは、}} と 2 つ重ねます" -> inD
     } ;
@@ -366,12 +358,12 @@ kindOf := _ -> (c | s) |-> c -> space? -> {
         Up |-> () -> Kind.KName ;
         Down |-> c -> digit? -> {
           Up |-> () -> Kind.KNum ;
-          Down |-> c -> codePoint -> n |-> {
-            (n = 34)? -> () -> Kind.KStr ;
-            (n = 39)? -> () -> Kind.KChar ;
-            (n = 37)? -> () -> Kind.KPercent ;
-            else -> n -> within? 9312 9331 -> {
-              Up |-> n - 9311 -> Kind.KHole ;
+          Down |-> {
+            (c = '"')? -> () -> Kind.KStr ;
+            (c = '\'')? -> () -> Kind.KChar ;
+            (c = '%')? -> () -> Kind.KPercent ;
+            else -> c -> charIn? '①' '⑳' -> {
+              Up |-> (c -> stepsFrom '①') + 1 -> Kind.KHole ;
               Down |-> s -> symbolAt? -> { Up(p) |-> p -> Kind.KSym ; Down |-> () -> Kind.KBad }
             }
           }

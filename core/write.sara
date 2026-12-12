@@ -10,26 +10,26 @@ paren : Str => Str;
 paren := _ -> s |-> <"(", s, ")"> -> concat;
 
 escChar : Char => Str;
-escChar := _ -> c |-> c -> codePoint -> k |-> {
-  (k = 34)? -> "\\\"" ;
-  (k = 92)? -> "\\\\" ;
+escChar := _ -> c |-> {
+  (c = '"')? -> "\\\"" ;
+  (c = '\\')? -> "\\\\" ;
   else -> c -> toStr
 };
 
 (* f"…" の文字列の部分: " と \ に加えて、{ と } も 2 つ重ねる *)
 escCharF : Char => Str;
-escCharF := _ -> c |-> c -> codePoint -> k |-> {
-  (k = 123)? -> "{{" ;
-  (k = 125)? -> "}}" ;
+escCharF := _ -> c |-> {
+  (c = '{')? -> "{{" ;
+  (c = '}')? -> "}}" ;
   else -> c -> escChar
 };
 
 escCharLit : Char => Str;
-escCharLit := _ -> c |-> c -> codePoint -> k |-> {
-  (k = 39)? -> "\\'" ;
-  (k = 92)? -> "\\\\" ;
-  (k = 10)? -> "\\n" ;
-  (k = 9)? -> "\\t" ;
+escCharLit := _ -> c |-> {
+  (c = '\'')? -> "\\'" ;
+  (c = '\\')? -> "\\\\" ;
+  (c = '\n')? -> "\\n" ;
+  (c = '\t')? -> "\\t" ;
   else -> c -> toStr
 };
 
