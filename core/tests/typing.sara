@@ -18,6 +18,8 @@ tc := _ -> src |-> <preludeSrc, src> -> join "\n" -> lex? -> {
 色 : Str;
 色 := "type 色 := Red +| Green Int +| Blue;\n";
 
+(* TODO: Ruby の <<~TEXT のような、何行もの文字列(ヒアドキュメント)を書く文法をデザインする。
+   下のテストのプログラムは \n と \" だらけで読みにくい。仕様(sara-lang)で決めてから、字句と構文に足す *)
 main := <
   "f : Int => Int;\nf := _ -> x |-> x + 1;\nmain := 3 -> f;",
   "f : Int => Int;\nf := _ -> x |-> \"a\";\nmain := 3 -> f;",

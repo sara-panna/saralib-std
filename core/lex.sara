@@ -241,7 +241,19 @@ type FStop := FEnd +| FCode;
 
 unclosedF := "f\"…\" が閉じていません";
 
-(* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字の後ろ)。ps は読んだ部品(逆順) *)
+(* f"…" の中で、特別な字(" \ { })か *)
+isFSpecial : Int => Truth;
+isFSpecial := _ -> k |-> { (k = 34)? -> yes ; (k = 92)? -> yes ; (k = 123)? -> yes ; (k = 125)? -> yes ; else -> no };
+
+(* s の先頭から、特別でない字が続くバイトの数。n はここまでに数えた数 *)
+plainLen : Int => Str => Int;
+rec plainLen n := _ -> s |-> s -> unconsScalar? -> {
+  Up(c | rest) |-> c -> codePoint -> isFSpecial -> { Yes |-> n ; No |-> rest -> plainLen (n + (rest -> offset s)) } ;
+  Down |-> n
+};
+
+(* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字の後ろ)。
+   ps は読んだ部品(先頭に足していくので逆順。最後に reverse で戻す)。特別でない字の続きは、まとめて 1 つの部品にする *)
 fText? : Str* => Str => u'(Str | FStop | Str) +| d'Str;
 rec fText? ps := _ -> s |-> s -> unconsScalar? -> {
   Down |-> unclosedF -> inD ;
@@ -256,7 +268,7 @@ rec fText? ps := _ -> s |-> s -> unconsScalar? -> {
       Yes |-> rest -> dropBytes 1 -> fText? (("}" | ps) -> (:)) ;
       No |-> "f\"…\" の中で波括弧そのものを書くときは、}} と 2 つ重ねます" -> inD
     } ;
-    else -> rest -> fText? ((rest -> between s | ps) -> (:))
+    else -> s -> plainLen 0 -> n |-> s -> dropBytes n -> r |-> r -> fText? ((r -> between s | ps) -> (:))
   }
 };
 
