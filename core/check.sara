@@ -63,7 +63,7 @@ armIs? s t := _ -> a |-> a -> { Arm(s2 | t2 | x | body) |-> { ((s | t) = (s2 | t
 
 (* 和 s のタグ t を受ける枝があれば上(t を運ぶ) *)
 hasArm? : Arm* => Int => Int => u'Int +| d'Int;
-hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> carrying t;
+hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> answerWith t;
 
 gapOfSum : Arm* => Str => Ctor* => Uncovered;
 rec gapOfSum arms name := _ -> (:)? -> {
@@ -98,7 +98,7 @@ missingArms cs arms st := _ -> follow st -> {
 hasFun? : Subst => Ty => u'Ty +| d'Ty;
 rec hasFun? st := _ -> t |-> t -> follow st -> p |-> p -> {
   TFun(a | b) |-> t -> inU ;
-  else |-> p -> kidsOf -> find? (hasFun? st) -> carrying t
+  else |-> p -> kidsOf -> find? (hasFun? st) -> answerWith t
 };
 
 sumIs? : Int => Arm => u'Arm +| d'Arm;
@@ -107,7 +107,7 @@ sumIs? s := _ -> a |-> a -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> a -> inU
 (* 枝の和の番号が 1 つだけなら上 *)
 oneSum? : Arm* => u'Arm* +| d'Arm*;
 oneSum? := _ -> as |-> as -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> each? (sumIs? s) -> carrying as } ;
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> throughAll? (sumIs? s) -> answerWith as } ;
   Down |-> as -> inD
 };
 
@@ -359,7 +359,7 @@ fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
 alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
 rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
-  Up(res | rest) |-> <ts, res> -> each? (twoRail? st) -> {
+  Up(res | rest) |-> <ts, res> -> throughAll? (twoRail? st) -> {
     Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
     Down |-> st -> alignSums? ts rest
   } ;

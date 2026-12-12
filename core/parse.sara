@@ -44,26 +44,26 @@ advance := _ -> (e | ts) |-> ts -> (:)? -> { Up(t | r) |-> (t -> spanOf -> (a | 
 
 (* 字句の見分け。どれも字句を運ぶ *)
 sym? : Str => Tok => u'Tok +| d'Tok;
-sym? s := _ -> t |-> t -> { SymTok(x) |-> x -> same? s -> carrying t ; else |-> t -> inD };
+sym? s := _ -> t |-> t -> { SymTok(x) |-> x -> same? s -> answerWith t ; else |-> t -> inD };
 
 nameIs? : Str => Tok => u'Tok +| d'Tok;
-nameIs? s := _ -> t |-> t -> { NameTok(x) |-> x -> same? s -> carrying t ; else |-> t -> inD };
+nameIs? s := _ -> t |-> t -> { NameTok(x) |-> x -> same? s -> answerWith t ; else |-> t -> inD };
 
 aName? : Tok => u'Tok +| d'Tok;
 aName? := _ -> t |-> t -> { NameTok(x) |-> t -> inU ; else |-> t -> inD };
 
 (* 先読み: k 番目(0 始まり)の字句を見る。どれも st を運ぶ *)
 symAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
-symAt? k s := _ -> st |-> st -> peekAt k -> sym? s -> carrying st;
+symAt? k s := _ -> st |-> st -> peekAt k -> sym? s -> answerWith st;
 
 nameAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
-nameAt? k s := _ -> st |-> st -> peekAt k -> nameIs? s -> carrying st;
+nameAt? k s := _ -> st |-> st -> peekAt k -> nameIs? s -> answerWith st;
 
 notNameAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
 notNameAt? k s := _ -> nameAt? k s -> flip;
 
 aNameAt? : Int => Cursor => u'Cursor +| d'Cursor;
-aNameAt? k := _ -> st |-> st -> peekAt k -> aName? -> carrying st;
+aNameAt? k := _ -> st |-> st -> peekAt k -> aName? -> answerWith st;
 
 holeAt? : Int => Cursor => u'Cursor +| d'Cursor;
 holeAt? k := _ -> st |-> st -> peekAt k -> { HoleTok(i) |-> st -> inU ; else |-> st -> inD };
@@ -150,7 +150,7 @@ outList := _ -> (l | ks) |-> (() -> Nest.OutList | ks);
 
 (* u'X と d'X(印の後ろに名前があるもの) *)
 lanePrefix? : Str => u'Str +| d'Str;
-lanePrefix? := _ -> n |-> n -> splitLane? -> { Up(m | r) |-> r -> same? "" -> flip -> carrying n ; Down |-> n -> inD };
+lanePrefix? := _ -> n |-> n -> splitLane? -> { Up(m | r) |-> r -> same? "" -> flip -> answerWith n ; Down |-> n -> inD };
 
 (* k 番目から「名前 | 名前 … )」が続き、その後に |-> がある *)
 recvNames? : Int => Cursor => u'Cursor +| d'Cursor;
@@ -175,7 +175,7 @@ twoWay? := _ -> all? <symAt? 0 "{", aNameAt? 1, any? <notNameAt? 1 "else", symAt
 (* 関数の引数になれる式の始まり *)
 startsAtom? : Cursor => u'Cursor +| d'Cursor;
 startsAtom? := _ -> st |-> st -> peek -> {
-  NameTok(x) |-> x -> oneOf? <"mod", "and", "rec"> -> flip -> carrying st ;
+  NameTok(x) |-> x -> oneOf? <"mod", "and", "rec"> -> flip -> answerWith st ;
   NumTok(n) |-> st -> inU ;
   StrTok(s) |-> st -> inU ;
   CharTok(c) |-> st -> inU ;

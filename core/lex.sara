@@ -35,7 +35,7 @@ within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (hi < n)? -> n -> inD ; el
 
 (* s が p で始まれば上。どちらも s を運ぶ *)
 startsWith? : Str => Str => u'Str +| d'Str;
-startsWith? p := _ -> s |-> s -> dropPrefix? p -> carrying s;
+startsWith? p := _ -> s |-> s -> dropPrefix? p -> answerWith s;
 
 (* s のうち、残り rest の手前まで(rest は s の後ろの部分。読み進めたぶんを取り出す) *)
 before : Str => Str => Str;

@@ -154,7 +154,7 @@ rec firstKeys seen := _ -> (:)? -> {
 };
 
 headedBy? : (Int | Int) => Leaf => u'Leaf +| d'Leaf;
-headedBy? k := _ -> l |-> l -> leafPath -> (:)? -> { Up(h | t) |-> h -> same? k -> carrying l ; Down |-> l -> inD };
+headedBy? k := _ -> l |-> l -> leafPath -> (:)? -> { Up(h | t) |-> h -> same? k -> answerWith l ; Down |-> l -> inD };
 
 (* 先頭の構成子を 1 つはがした枝 *)
 popLeaf : Leaf => Leaf;
@@ -192,7 +192,7 @@ askTest := _ -> x |-> {
 
 (* eachLane f の段か *)
 eachLane? : Lx => Expr Span => u'(Expr Span) +| d'(Expr Span);
-eachLane? lx := _ -> e |-> e -> nodeIn -> { EVar(x) |-> x -> all? <same? "eachLane", unseen? lx> -> carrying e ; else |-> e -> inD };
+eachLane? lx := _ -> e |-> e -> nodeIn -> { EVar(x) |-> x -> all? <same? "eachLane", unseen? lx> -> answerWith e ; else |-> e -> inD };
 
 (* 番号 1 から n *)
 upTo : Int => Int => Int*;
@@ -266,7 +266,7 @@ stageE lx fl x q s := s -> (sp | n) |-> sp -> (at | to) |-> x -> Flow.Flowing ->
     Absent |-> leaves -> switchOn lx x q (() -> inD)
   } ;
   ESensorCond(c) |-> c -> condOf lx x (q -> childAt 1) ;
-  EApp(f | a) |-> f -> askName lx -> { Up(nm) |-> a -> twoBoxes? -> carrying nm ; Down |-> "" -> inD } -> {
+  EApp(f | a) |-> f -> askName lx -> { Up(nm) |-> a -> twoBoxes? -> answerWith nm ; Down |-> "" -> inD } -> {
     Up(nm) |-> a -> nodeIn -> { ETuple(bs) |-> bs ; else |-> <> } -> bs |->
       (bs -> lowerAll lx (() -> Flow.Dry) q) -> cs |-> fresh "p" q -> pv |->
       cs -> (:)? -> { Up(yesF | r) |-> r -> (:)? -> { Up(noF | r2) |->
@@ -344,7 +344,7 @@ rec groupWith n := _ -> (:)? -> {
 };
 
 hasMember? : Str => (Str* | Def*) => u'(Str* | Def*) +| d'(Str* | Def*);
-hasMember? n := _ -> g |-> g -> (ns | ds) |-> n -> oneOf? ns -> carrying g;
+hasMember? n := _ -> g |-> g -> (ns | ds) |-> n -> oneOf? ns -> answerWith g;
 
 otherGroups : Str => (Str* | Def*)* => (Str* | Def*)*;
 otherGroups n := _ -> drop (hasMember? n);
