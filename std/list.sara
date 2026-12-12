@@ -3,7 +3,7 @@
    仕様(sara-lang の types-and-stdlib.md)に名前と形があるもの:
      Opt、Res、Index、keep、drop、partition、oneOf?、any?、all?、at?
    仕様にないもの(Core の正本と sara2core が使うので足した。名前は案):
-     length、reverse、find?、lookup?、zip、splitAt、only?、pair?
+     length、reverse、find?、noneOf?、each?、same?、flip、carrying、lookup?、zip、splitAt、only?、pair?
 
    map、fold_left、fold_right は、いまは cotta の prelude.sara にある(どこにも書かずに使える)。
    ++ は仕様にあるが、cotta にはまだない。
@@ -56,6 +56,10 @@ rec oneOf? xs := _ -> x |-> xs -> (:)? -> {
   Down |-> x -> inD
 };
 
+(* x が xs のどれでもなければ上 *)
+noneOf? : A* => A => u'A +| d'A;
+noneOf? xs := _ -> x |-> x -> oneOf? xs -> { Up |-> x -> inD ; Down |-> x -> inU };
+
 (* センサーの列を、1 つの値に全部かける。全部が上なら上 *)
 all? : (A => u'A +| d'A)* => A => u'A +| d'A;
 rec all? ps := _ -> x |-> ps -> (:)? -> {
@@ -69,6 +73,28 @@ rec any? ps := _ -> x |-> ps -> (:)? -> {
   Up(p | rest) |-> x -> p -> { Up(y) |-> y -> inU ; Down(y) |-> y -> any? rest } ;
   Down |-> x -> inD
 };
+
+(* 全部が合えば、上の中身を並べて上。1 つでも合わなければ、最初の下の中身 *)
+each? : (A => u'B +| d'C) => A* => u'B* +| d'C;
+rec each? p := _ -> (:)? -> {
+  Up(h | t) |-> h -> p -> {
+    Up(b) |-> t -> each? p -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
+    Down(c) |-> c -> inD
+  } ;
+  Down |-> <> -> inU
+};
+
+(* x と同じなら上。どちらも値を運ぶ *)
+same? : A => A => u'A +| d'A;
+same? x := _ -> (_ = x)?;
+
+(* 上と下を入れかえる。「合わない」ほうで先へ進みたいときに *)
+flip : u'A +| d'B => u'B +| d'A;
+flip := _ -> { Up(a) |-> a -> inD ; Down(b) |-> b -> inU };
+
+(* 上か下かだけを残し、運ぶ中身を x にかえる *)
+carrying : B => u'A +| d'C => u'B +| d'B;
+carrying x := _ -> { Up |-> x -> inU ; Down |-> x -> inD };
 
 (* ---- 位置 ---- *)
 

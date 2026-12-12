@@ -147,9 +147,9 @@ wTSide := _ -> t |-> t -> { TyFun(p) |-> t -> wT -> paren ; TyData(p) |-> t -> w
 wTItem := _ -> (l | t) |-> { (l = "")? -> t -> wT ; else -> <l, ": ", t -> wT> -> concat };
 
 (* u'X、d'X と、構成子 C 中身 *)
-wVariant := _ -> (n | t) |-> <n -> startsWith "u'", n -> startsWith "d'"> -> anyOf -> {
-  Yes |-> <n, t -> wTAtom> -> concat ;
-  No |-> t -> { TyTuple(xs) |-> { (xs = <>)? -> n ; else -> <n, " ", t -> wTAtom> -> concat } ; else |-> <n, " ", t -> wTAtom> -> concat }
+wVariant := _ -> (n | t) |-> n -> any? <startsWith? "u'", startsWith? "d'"> -> {
+  Up |-> <n, t -> wTAtom> -> concat ;
+  Down |-> t -> { TyTuple(xs) |-> { (xs = <>)? -> n ; else -> <n, " ", t -> wTAtom> -> concat } ; else |-> <n, " ", t -> wTAtom> -> concat }
 };
 
 (* ---- 宣言 ---- *)
@@ -162,7 +162,7 @@ wDecl := _ -> {
   DUse(ps) |-> <"use ", ps -> join ".", ";"> -> concat ;
   DSig(n | t) |-> <n, " : ", t -> wT, ";"> -> concat ;
   DRecGroup(ns) |-> "" ;
-  DDef(n | r | ps | b) |-> <r -> { Yes |-> "rec " ; No |-> "" }, <n> ++ ps -> join " ", " := ", b -> wE, ";"> -> concat ;
+  DDef(n | r | ps | b) |-> <r -> { Recursive |-> "rec " ; NotRecursive |-> "" }, <n> ++ ps -> join " ", " := ", b -> wE, ";"> -> concat ;
   DType(n | ps | t) |-> <"type ", <n> ++ ps -> join " ", " := ", t -> wT, ";"> -> concat
 };
 
