@@ -71,6 +71,7 @@ writeExpr := _ -> e |-> e -> nodeOf -> {
   EQual(t | x) |-> <t, ".", x> -> concat ;
   EProj(i | t) |-> <t -> writeExpr -> paren, ".", i -> showInt> -> concat ;
   EApp(f | a) |-> <f -> writeExpr, " ", a -> writeExpr> -> concat -> paren ;
+  EQCall(c) |-> c -> nodeOf -> { EApp(f | a) |-> <f -> writeExpr, " ", a -> writeExpr, " ?"> -> concat -> paren ; else |-> <c -> writeExpr, " ?"> -> concat -> paren } ;
   ETuple(xs) |-> xs -> map writeExpr -> join " | " -> paren ;
   EList(xs) |-> <"<", xs -> map writeExpr -> join ", ", ">"> -> concat ;
   EInterpol(ps) |-> <"f\"", ps -> map writePart -> concat, "\""> -> concat ;

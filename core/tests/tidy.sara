@@ -1,4 +1,4 @@
-(* 出力: main = <"ok", "f はまだ定義されていません", "f はまだ定義されていません", "x は定義済みです", "「上」は構成子の名前です(定義や引数、受ける名前には使えません)", "b の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)", "a は rec の組の仲間です。組の外からは、組の全員を定義するまで使えません", "ok", "X は定義済みの構成子です"> *)
+(* 出力: main = <"ok", "f はまだ定義されていません", "f はまだ定義されていません", "x は定義済みです", "「上」は構成子の名前です(定義や引数、受ける名前には使えません)", "b の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)", "a は rec の組の仲間です。組の外からは、組の全員を定義するまで使えません", "ok", "X は定義済みの構成子です", "ok", "終わりの ? は、問いの名前の印です。add は問いではありません(add? がありません)", "twin? はまだ定義されていません", "same と same? の両方があるので、終わりの ? がどちらの印か決まりません", "終わりの ? は、問いの名前の呼び出し(x -> same y?)の後ろに書きます", "ok", "same はまだ定義されていません"> *)
 (* core.tidy: そろえる段。名前の規則だけを、型を見ずに確かめる(std なし、標準の先頭 preludeSrc だけ) *)
 use core.parse;
 use core.tidy;
@@ -25,5 +25,13 @@ main := <
   "rec a : Int => Int\nand b : Int => Int;\na := _ -> b;\nmain := 1;",
   "rec a : Int => Int\nand b : Int => Int;\na := _ -> b;\nx := 3 -> a;\nb := _ -> a;\nmain := x;",
   "type A := X +| Y;\ntype B := X +| Z;\nmain := 1;",
-  "type A := X +| X;\nmain := 1;"
+  "type A := X +| X;\nmain := 1;",
+  (* 名前の印: 呼び出しの終わりの問いの ? *)
+  "same? : Int => Int => u'Int +| d'Int;\nsame? y := _ -> { (_ = y)? -> _ -> inU ; else -> _ -> inD };\nmain := 3 -> same 3?;",
+  "add : Int => Int => Int;\nadd y := _ -> x |-> x + y;\nmain := 3 -> add 3?;",
+  "main := 3 -> twin 3?;",
+  "same? : Int => Int => u'Int +| d'Int;\nsame? y := _ -> { (_ = y)? -> _ -> inU ; else -> _ -> inD };\nsame : Int => Int => Int;\nsame y := _ -> x |-> x;\nmain := 3 -> same 3?;",
+  "p : (Int => Int | Int);\np := (fn [ _ + 1 ] | 2);\nmain := 3 -> p.1 3?;",
+  "same? : Int => Int => u'Int +| d'Int;\nsame? y := _ -> { (_ = y)? -> _ -> inU ; else -> _ -> inD };\nmain := 3 -> same (1 + 2)?;",
+  "same? : Int => Int => u'Int +| d'Int;\nsame? y := _ -> { (_ = y)? -> _ -> inU ; else -> _ -> inD };\nmain := 3 -> same (_ + 2)?;"
 > -> map td;

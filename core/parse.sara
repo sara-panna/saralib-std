@@ -201,6 +201,14 @@ chained := "つなげて書けません。(_.1).2 のように括弧で囲みま
 op : Str => (Expr Span | Expr Span) => Cursor => u'(Expr Span | Cursor) +| d'ParseErr;
 op o ab := _ -> st |-> ab -> (a | b) |-> (o | a | b) -> Node.EOp -> withSpanUp (a -> startOf) st;
 
+(* 呼び出しの終わりの ?(x -> same 3?)。問いの名前の印(sara-lang の言語仕様「名前の印」、2026-12-12)。
+   どの名前の印かは、名前を知っている、そろえる段が見分ける。x -> same y? の y? は、字句の段で名前の一部になるので、そろえる段で見る *)
+closingQ : (Expr Span | Cursor) => (Expr Span | Cursor);
+closingQ := _ -> (f | st) |-> f -> (sp | n) |-> n -> {
+  EApp(g | x) |-> st -> accept? "?" -> { Up(st2) |-> (f -> Node.EQCall -> withSpan (f -> startOf) st2 | st2) ; Down(st2) |-> (f | st2) } ;
+  else |-> (f | st)
+};
+
 rec pipeline? : Context => Cursor => u'(Expr Span | Cursor) +| d'ParseErr
 and stages? : Context => (Expr Span | Cursor) => u'(Expr Span | Cursor) +| d'ParseErr
 and stage? : Context => Cursor => u'(Expr Span | Cursor) +| d'ParseErr
@@ -310,7 +318,7 @@ termMore? cx := _ -> (a | st) |-> st -> peek -> {
   else |-> (a | st) -> inU
 };
 
-application? cx := _ -> atom? cx ->? appMore? cx;
+application? cx := _ -> atom? cx ->? appMore? cx ->? closingQ;
 
 appMore? cx := _ -> (f | st) |-> st -> all? <nameAt? 0 "fn", symAt? 1 "["> -> {
   Up |-> st -> fail? "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ])" ;

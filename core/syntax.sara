@@ -32,7 +32,8 @@ type Node Ann :=
   +| ETry ( lhs: Expr Ann | rhs: Expr Ann )          (* a ->? f(仕様の EPipeRail) *)
   +| ERecv ( names: Str* | body: Expr Ann )          (* (h | t) |-> 本体、x |-> 本体、() |-> 本体 *)
   +| EFnBox (Expr Ann)                               (* fn [ 本体 ]。本体の _ が入力 *)
-  +| EBranch ( arms: ( pat: Pat | body: Expr Ann )* | fallback: Opt (Expr Ann) );   (* 仕様の EBranchSum に else を足したもの *)
+  +| EBranch ( arms: ( pat: Pat | body: Expr Ann )* | fallback: Opt (Expr Ann) )   (* 仕様の EBranchSum に else を足したもの *)
+  +| EQCall (Expr Ann);                              (* same 3?。呼び出しの終わりの問いの ?。中身は EApp。名前を見分けて、そろえる段がはずす *)
 
 (* 枝のパターン。名前は書いたまま(色.Red、u'X も)。中身は、なし / 受ける名前 / 入れ子のパターン *)
 type Pat := Pat ( name: Str | memo: Str | inner: PatInner );
