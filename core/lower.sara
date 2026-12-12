@@ -196,7 +196,7 @@ eachLane? lx := _ -> e |-> e -> nodeIn -> { EVar(x) |-> x -> all? <same? "eachLa
 
 (* 番号 1 から n *)
 upTo : Int => Int => Int*;
-rec upTo i n := { (n < i)? -> <> ; else -> (i | n -> upTo (i + 1)) -> (:) };
+rec upTo i n := { (i > n)? -> <> ; else -> (i | n -> upTo (i + 1)) -> (:) };
 
 laneName : Int* => Int => Str;
 laneName q := _ -> i |-> q -> childAt i -> fresh "l";
@@ -363,7 +363,7 @@ rec inOrder ns ds := ns -> (:)? -> {
 };
 
 twoOrMore? : Str* => u'Str* +| d'Str*;
-twoOrMore? := _ -> ns |-> ns -> count -> c |-> { (1 < c)? -> ns -> inU ; else -> ns -> inD };
+twoOrMore? := _ -> ns |-> ns -> count -> c |-> { (c > 1)? -> ns -> inU ; else -> ns -> inD };
 
 walkOut : Walk => Group*;
 walkOut := _ -> { Walk(scope | pending | out) |-> out };

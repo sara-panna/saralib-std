@@ -108,7 +108,7 @@ type Index := FromStart Int +| FromEnd Int +| Invalid;
 
 indexOf : Int => Index;
 indexOf := _ -> i |-> {
-  (0 < i)? -> i - 1 -> Index.FromStart ;
+  (i > 0)? -> i - 1 -> Index.FromStart ;
   (i < 0)? -> 0 - i - 1 -> Index.FromEnd ;
   else -> () -> Index.Invalid
 };

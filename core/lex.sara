@@ -31,7 +31,7 @@ type LexErr := LexErr (Str | Int);
 
 (* lo 以上 hi 以下なら上 *)
 within? : Int => Int => Int => u'Int +| d'Int;
-within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (hi < n)? -> n -> inD ; else -> n -> inU };
+within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (n > hi)? -> n -> inD ; else -> n -> inU };
 
 (* s が p で始まれば上。どちらも s を運ぶ *)
 startsWith? : Str => Str => u'Str +| d'Str;
@@ -127,7 +127,7 @@ addDigit base := _ -> (c | acc) |-> acc -> {
     Down |-> c -> digitValue? -> {
       Down |-> () -> inD ;
       Up(d) |-> {
-        (d < base)? -> { ((maxInt - d) / base < v)? -> () -> inD ; else -> v * base + d -> inU } ;
+        (d < base)? -> { (v > (maxInt - d) / base)? -> () -> inD ; else -> v * base + d -> inU } ;
         else -> () -> inD
       }
     }

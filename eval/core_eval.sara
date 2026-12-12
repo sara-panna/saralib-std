@@ -137,15 +137,15 @@ vint := _ -> Value.VInt -> inU;
 
 plus? : Int => Int => u'Value +| d'Fault;
 plus? m := _ -> n |-> {
-  (0 < n)? -> { (maxInt - n < m)? -> overflow ; else -> m + n -> vint } ;
+  (n > 0)? -> { (m > maxInt - n)? -> overflow ; else -> m + n -> vint } ;
   (n < 0)? -> { (m < minInt - n)? -> overflow ; else -> m + n -> vint } ;
   else -> m -> vint
 };
 
 minus? : Int => Int => u'Value +| d'Fault;
 minus? m := _ -> n |-> {
-  (n < 0)? -> { (maxInt + n < m)? -> overflow ; else -> m - n -> vint } ;
-  (0 < n)? -> { (m < minInt + n)? -> overflow ; else -> m - n -> vint } ;
+  (n < 0)? -> { (m > maxInt + n)? -> overflow ; else -> m - n -> vint } ;
+  (n > 0)? -> { (m < minInt + n)? -> overflow ; else -> m - n -> vint } ;
   else -> m -> vint
 };
 
@@ -155,7 +155,7 @@ mixed? p := _ -> q |-> {
   (q = minInt)? -> { (p = 1)? -> q -> vint ; else -> overflow } ;
   else -> (0 - q) -> c |-> (maxInt / c | maxInt mod c) -> (b | r) |->
     { (r = c - 1)? -> b + 1 ; else -> b } -> bound |->
-    { (bound < p)? -> overflow ; else -> p * q -> vint }
+    { (p > bound)? -> overflow ; else -> p * q -> vint }
 };
 
 times? : Int => Int => u'Value +| d'Fault;
@@ -164,12 +164,12 @@ times? m := _ -> n |-> {
   else -> {
     (n = 0)? -> 0 -> vint ;
     else -> {
-      (0 < m)? -> {
-        (0 < n)? -> { (maxInt / n < m)? -> overflow ; else -> m * n -> vint } ;
+      (m > 0)? -> {
+        (n > 0)? -> { (m > maxInt / n)? -> overflow ; else -> m * n -> vint } ;
         else -> n -> mixed? m
       } ;
       else -> {
-        (0 < n)? -> m -> mixed? n ;
+        (n > 0)? -> m -> mixed? n ;
         else -> {
           (m = minInt)? -> overflow ;
           else -> { (n = minInt)? -> overflow ;
@@ -418,7 +418,7 @@ and choose? : Core => Scope => (Str | Value | Core)* => u'Value +| d'Fault;
 
 (* 深さが上限を超えたら止まる *)
 eval? sc := _ -> c |-> sc -> { Scope(g | e | d | m) |->
-  { (m < d)? -> () -> Fault.StackOverflow -> fault ; else -> c -> step? sc } };
+  { (d > m)? -> () -> Fault.StackOverflow -> fault ; else -> c -> step? sc } };
 step? sc := _ -> {
   CVar(x) |-> sc -> lookup? x ;
   CLet(x | v | k) |-> v -> eval? (sc -> deeper) ->? bindThen? x k sc ;

@@ -715,7 +715,7 @@ cover? cs hasFb at := _ -> paths |-> paths -> headsOf -> heads |-> heads -> map 
   };
 coverHead? cs hasFb at paths := _ -> k |-> paths -> keep (headIs? k) -> map tailOf -> subs |->
   subs -> keep emptyPath? -> count -> leaves |-> subs -> drop emptyPath? -> nested |-> k -> keyName cs -> x |-> {
-    (1 < leaves)? -> f"{x} の枝が 2 つあります" -> errAt at ;
+    (leaves > 1)? -> f"{x} の枝が 2 つあります" -> errAt at ;
     (leaves = 1)? -> nested -> (:)? -> {
       Up(n1 | nr) |-> f"{x} の枝と {x}(…) の枝が重なっています。{x} で受けるか、中身の枝を全部書きます" -> errAt at ;
       Down |-> () -> inU

@@ -8,7 +8,7 @@ odd? : Int => u'Int +| d'Int;
 odd? := _ -> x |-> { ((x mod 2) = 1)? -> x -> inU ; else -> x -> inD };
 
 over4? : Int => u'Int +| d'Int;
-over4? := _ -> x |-> { (4 < x)? -> x -> inU ; else -> x -> inD };
+over4? := _ -> x |-> { (x > 4)? -> x -> inU ; else -> x -> inD };
 
 opt : Opt Int;
 opt := 1 -> Opt.Present;
