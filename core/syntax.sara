@@ -57,3 +57,24 @@ type Decl Ann :=
 
 (* 読めなかったところ: 文面と、ソースのバイトの位置 *)
 type ParseErr := ParseErr (Str | Int);
+
+(* ---- Core を書き出した形の、値に聞くテスト ----
+   xs -> uncons ( fn [ (h | t) |-> … ] | fn [ () |-> … ] ) のように、名前のあとに fn [ ] を 2 つ並べた段。
+   uncons、unconsScalar、sliceSpan、fromCodePoint は、この形でだけ書ける(定義した名前でなければ) *)
+isAskName : Str => Truth;
+isAskName := _ -> x |-> <x -> isStr "uncons", x -> isStr "unconsScalar", x -> isStr "sliceSpan", x -> isStr "fromCodePoint"> -> anyOf;
+
+isFnBox : Expr Span => Truth;
+isFnBox := _ -> (sp | n) |-> n -> { EFnBox(b) |-> yes ; else |-> no };
+
+twoBoxes : Expr Span => Truth;
+twoBoxes := _ -> (sp | n) |-> n -> {
+  ETuple(xs) |-> xs -> (:)? -> {
+    Up(a | r) |-> r -> (:)? -> {
+      Up(b | r2) |-> r2 -> (:)? -> { Up(c | r3) |-> no ; Down |-> <a, b> -> allBy isFnBox } ;
+      Down |-> no
+    } ;
+    Down |-> no
+  } ;
+  else |-> no
+};
