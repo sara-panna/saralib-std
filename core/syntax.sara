@@ -66,6 +66,13 @@ type ParseErr := ParseErr (Str | Int);
 (* ---- Core を書き出した形の、値に聞くテスト ----
    xs -> uncons ( fn [ (h | t) |-> … ] | fn [ () |-> … ] ) のように、名前のあとに fn [ ] を 2 つ並べた段。
    uncons、unconsScalar、sliceSpan、fromCodePoint は、この形でだけ書ける(定義した名前でなければ) *)
+(* 名前 n が印 m(u' か d')で始まれば (印 | 残り) *)
+laneMark? : Str => Str => u'(Str | Str) +| d'();
+laneMark? n := _ -> m |-> n -> dropPrefix? m -> { Up(r) |-> (m | r) -> inU ; Down |-> () -> inD };
+
+splitLane? : Str => u'(Str | Str) +| d'Str;
+splitLane? := _ -> n |-> <"u'", "d'"> -> find? (laneMark? n) -> { Up(mr) |-> mr -> inU ; Down |-> n -> inD };
+
 askPrim? : Str => u'Str +| d'Str;
 askPrim? := _ -> oneOf? <"uncons", "unconsScalar", "sliceSpan", "fromCodePoint">;
 

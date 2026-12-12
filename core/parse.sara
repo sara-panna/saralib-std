@@ -131,11 +131,9 @@ inList := _ -> (l | ks) |-> (() -> Nest.InList | ks);
 outList : Cx => Cx;
 outList := _ -> (l | ks) |-> (() -> Nest.OutList | ks);
 
-(* u'X と d'X *)
-pastPrefix? : Str => u'Str +| d'Str;
-pastPrefix? := _ -> n |-> { (2 < (n -> lenBytes))? -> n -> inU ; else -> n -> inD };
+(* u'X と d'X(印の後ろに名前があるもの) *)
 lanePrefix? : Str => u'Str +| d'Str;
-lanePrefix? := _ -> all? <any? <startsWith? "u'", startsWith? "d'">, pastPrefix?>;
+lanePrefix? := _ -> n |-> n -> splitLane? -> { Up(m | r) |-> r -> same? "" -> flip -> carrying n ; Down |-> n -> inD };
 
 (* k 番目から「名前 | 名前 … )」が続き、その後に |-> がある *)
 recvNames? : Int => St => u'St +| d'St;
@@ -579,8 +577,8 @@ tySum? acc := _ -> tyLane? -> {
 };
 
 tyLane? := _ -> st |-> st -> peek -> {
-  TName(w) |-> w -> any? <startsWith? "u'", startsWith? "d'"> -> {
-    Up |-> (w | (0 | 2)) -> sliceSpan? -> { Up(l) |-> l ; Down |-> "" } -> lane |-> w -> dropBytes 2 -> rest |-> st -> adv -> st2 |->
+  TName(w) |-> w -> splitLane? -> {
+    Up(lane | rest) |-> st -> adv -> st2 |->
       { (rest = "")? -> st2 -> tyPost? ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } -> {
         Up(x | st3) |-> ((lane | x) -> TypeExpr.TyLane | st3) -> inU ;
         Down(m) |-> m -> inD

@@ -45,7 +45,7 @@ nodeIn : Expr Span => Node Span;
 nodeIn := _ -> (sp | n) |-> n;
 
 endsWithQ? : Str => u'Str +| d'Str;
-endsWithQ? := _ -> s |-> s -> lenBytes -> k |-> (s | (k - 1 | k)) -> sliceSpan? -> { Up(t) |-> t -> same? "?" -> carrying s ; Down |-> s -> inD };
+endsWithQ? := _ -> s |-> s -> dropSuffix? "?" -> carrying s;
 
 localsOf : TyEnv => (Str | Ty)*;
 localsOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> ls };
@@ -550,24 +550,18 @@ type Match := Match ((Int | Int)* | (Str | Ty)* | Ty);
 
 (* u'X は Up(X)、d'X は Down(X) *)
 unLane : Pat => Pat;
-unLane := _ -> pt |-> pt -> { Pat(n | memo | inner) |-> n -> any? <startsWith? "u'", startsWith? "d'"> -> {
-  Up |-> n -> dropBytes 2 -> rest |-> { (rest = "")? -> pt ;
-    else -> (n -> startsWith? "u'" -> { Up |-> "Up" ; Down |-> "Down" } | memo | (rest | "" | inner) -> Pat.Pat -> PatInner.PSub) -> Pat.Pat } ;
+unLane := _ -> pt |-> pt -> { Pat(n | memo | inner) |-> n -> splitLane? -> {
+  Up(m | rest) |-> { (rest = "")? -> pt ;
+    else -> ({ (m = "u'")? -> "Up" ; else -> "Down" } | memo | (rest | "" | inner) -> Pat.Pat -> PatInner.PSub) -> Pat.Pat } ;
   Down |-> pt
 } };
 
-dotAt : Int => Char* => u'Int +| d'();
-rec dotAt i := _ -> (:)? -> {
-  Up(c | rest) |-> { (c = '.')? -> i -> inU ; else -> rest -> dotAt (i + (c -> toStr -> lenBytes)) } ;
-  Down |-> () -> inD
-};
+notDot? : Char => u'Char +| d'Char;
+notDot? := _ -> same? '.' -> flip;
 
 (* 名前 "色.Red" を ("色" | "Red") に *)
 splitDot : Str => u'(Str | Str) +| d'();
-splitDot := _ -> s |-> s -> scalars -> dotAt 0 -> {
-  Up(i) |-> (s | (0 | i)) -> sliceSpan? -> { Up(a) |-> (s -> dropBytes (i + 1)) -> b |-> (a | b) -> inU ; Down |-> () -> inD } ;
-  Down |-> () -> inD
-};
+splitDot := _ -> s |-> s -> skipWhile notDot? -> r |-> r -> dropPrefix? "." -> { Up(b) |-> (r -> between s | b) -> inU ; Down |-> () -> inD };
 
 patName : Pat => Str;
 patName := _ -> { Pat(n | memo | inner) |-> n };
