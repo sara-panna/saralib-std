@@ -1207,7 +1207,6 @@ rec sigsFrom? als sums := _ -> (:)? -> {
 nickOf : Env => Expr Span => u'(Int | Int) +| d'();
 nickOf env := _ -> nodeIn -> {
   EQual(tn | x) |-> env -> qualCtor? tn x 0 -> { Up(c) |-> c -> keyOf -> inU ; Down |-> () -> inD } ;
-  EVar(x) |-> env -> candidatesOf x -> one -> { Up(c) |-> c -> keyOf -> inU ; Down |-> () -> inD } ;
   else |-> () -> inD
 };
 

@@ -144,11 +144,11 @@ walkGuards? s ls := _ -> (:)? -> {
 
 (* ---- 宣言を上から順に ---- *)
 
-(* 構成子の別名の定義(色.Red だけの定義、または構成子の名前だけの定義) *)
+(* 構成子の別名の定義(色.Red のように、型を書いた構成子だけの定義。裸の Red は位置で決まるので別名にならない) *)
 isNickDef : Seen => Str* => Expr Span => Truth;
 isNickDef s ps := _ -> e |-> ps -> (:)? -> {
   Up(p | more) |-> no ;
-  Down |-> e -> (sp | n) |-> n -> { EQual(t | x) |-> yes ; EVar(x) |-> s -> seenCtors -> member x ; else |-> no }
+  Down |-> e -> (sp | n) |-> n -> { EQual(t | x) |-> yes ; else |-> no }
 };
 
 fstOf : (Str | TypeExpr) => Str;
