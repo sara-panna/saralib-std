@@ -7,17 +7,17 @@
    - → は -> 、↦ は |-> 、「 」は [ ] と同じ記号の字句にする(表記の違いをここで消す)。
    - 名前の字は、ASCII の英字と _、それと U+0080 以上のうち記号の多い区間(U+2000〜U+2BFF、U+3000〜U+303F)を除いたもの。
      Unicode の XID の表はまだ持たないので、近似。
-   - f"…{式}…" は TFOpen、文字列の部分 TFText(エスケープと {{ }} を解いたもの)、埋め込みの { 式の字句 }、TFClose の並びにする。
+   - f"…{式}…" は FStrOpen、文字列の部分 FStrText(エスケープと {{ }} を解いたもの)、埋め込みの { 式の字句 }、FStrClose の並びにする。
      埋め込みの中は普通の字句で、入れ子の f"…" も読める。どこを読んでいるかは仕様の LexMode の積み重ねで持つ
-     (lexical-and-ir.md。何もないときはふつうのコード)。埋め込みの { } は TSym "{" と TSym "}"。
+     (lexical-and-ir.md。何もないときはふつうのコード)。埋め込みの { } は SymTok "{" と SymTok "}"。
    - core の印(core を「丸括弧・*・#」で囲んだもの。cotta の Core を書き出した形の先頭にある)。ファイルの先頭(字句より前)にだけ置ける。この印があるときだけ、% で始まる名前(コンパイラの付けた名前)を読む。
    - まだ読まないもの: 小数とその演算子(+. など)、
      幅の接尾辞(42u8)、⊤、丸囲みの英字(ⓐ)。
    - cotta の stage0 の字句(front.ml の lex)と、cotta と saralib-std のテストのプログラム 139 個で同じ字句になることを確かめた
      (2026-12-11。cotta はリストの始まりの < を "<list" という別の記号にするので、そこは < にそろえて比べた)。 *)
 
-type Tok := TName Str +| TNum Int +| TStr Str +| TChar Char +| THole Int +| TSym Str
-  +| TFOpen +| TFText Str +| TFClose;
+type Tok := NameTok Str +| NumTok Int +| StrTok Str +| CharTok Char +| HoleTok Int +| SymTok Str
+  +| FStrOpen +| FStrText Str +| FStrClose;
 type Gap := Spaced +| Tight;
 
 (* ファイルの先頭に core の印があったか *)
@@ -33,21 +33,17 @@ type LexErr := LexErr (Str | Int);
 within? : Int => Int => Int => u'Int +| d'Int;
 within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (hi < n)? -> n -> inD ; else -> n -> inU };
 
-(* 先頭の k バイトを落とす(字の切れ目でなければ "") *)
-dropBytes : Int => Str => Str;
-dropBytes k := _ -> s |-> (s | (k | s -> lenBytes)) -> sliceSpan? -> { Up(t) |-> t ; Down |-> "" };
-
 (* s が p で始まれば上。どちらも s を運ぶ *)
 startsWith? : Str => Str => u'Str +| d'Str;
-startsWith? p := _ -> s |-> (s | (0 | p -> lenBytes)) -> sliceSpan? -> { Up(t) |-> t -> same? p -> carrying s ; Down |-> s -> inD };
+startsWith? p := _ -> s |-> s -> dropPrefix? p -> carrying s;
 
-(* 残りの a から残りの b までの字(b は a の後ろの部分) *)
-between : Str => Str => Str;
-between a := _ -> b |-> (a | (0 | (a -> lenBytes) - (b -> lenBytes))) -> sliceSpan? -> { Up(t) |-> t ; Down |-> "" };
+(* s のうち、残り rest の手前まで(rest は s の後ろの部分。読み進めたぶんを取り出す) *)
+before : Str => Str => Str;
+before rest := _ -> s |-> (s | (0 | (s -> lenBytes) - (rest -> lenBytes))) -> sliceSpan? -> { Up(t) |-> t ; Down |-> "" };
 
 (* ソース src の中で、残り rest が始まるバイトの位置 *)
-offset : Str => Str => Int;
-offset src := _ -> rest |-> (src -> lenBytes) - (rest -> lenBytes);
+positionIn : Str => Str => Int;
+positionIn src := _ -> rest |-> (src -> lenBytes) - (rest -> lenBytes);
 
 (* ---- 字の種類 ---- *)
 
@@ -62,11 +58,11 @@ notSymbolBlock? : Char => u'Char +| d'Char;
 notSymbolBlock? := _ -> symbolBlock? -> flip;
 
 (* ASCII の外で、記号の区画でもない字(漢字、かななど) *)
-wide? : Char => u'Char +| d'Char;
-wide? := _ -> all? <charIn? '\u{80}' '\u{10FFFF}', notSymbolBlock?>;
+nonAsciiLetter? : Char => u'Char +| d'Char;
+nonAsciiLetter? := _ -> all? <charIn? '\u{80}' '\u{10FFFF}', notSymbolBlock?>;
 
 nameStart? : Char => u'Char +| d'Char;
-nameStart? := _ -> any? <latin?, same? '_', wide?>;
+nameStart? := _ -> any? <latin?, same? '_', nonAsciiLetter?>;
 
 nameCont? : Char => u'Char +| d'Char;
 nameCont? := _ -> any? <nameStart?, digit?, same? '\''>;
@@ -98,13 +94,13 @@ symbols := <("|->" | "|->"), ("->?" | "->?"), ("->" | "->"), (":=" | ":="), ("=>
             (";" | ";"), (":" | ":"), ("?" | "?"), ("#" | "#"), ("[" | "["), ("]" | "]"),
             ("+" | "+"), ("-" | "-"), ("*" | "*"), ("/" | "/"), ("=" | "="), ("." | "."), ("," | ",")>;
 
-(* 記号 w が s の先頭にあれば (字句 | w のバイト数) *)
-symHit : Str => (Str | Str) => u'(Str | Int) +| d'();
-symHit s := _ -> (w | t) |-> s -> startsWith? w -> { Up |-> (t | w -> lenBytes) -> inU ; Down |-> () -> inD };
+(* 記号 w が s の先頭にあれば (字句 | w の後ろ) *)
+symHit? : Str => (Str | Str) => u'(Str | Str) +| d'();
+symHit? s := _ -> (w | t) |-> s -> dropPrefix? w -> { Up(r) |-> (t | r) -> inU ; Down |-> () -> inD };
 
-(* s の先頭の記号: (字句 | 書いた形のバイト数) *)
-symbolAt? : Str => u'(Str | Int) +| d'();
-symbolAt? := _ -> s |-> symbols -> find? (symHit s);
+(* s の先頭の記号: (字句 | その後ろ) *)
+symbolAt? : Str => u'(Str | Str) +| d'();
+symbolAt? := _ -> s |-> symbols -> find? (symHit? s);
 
 (* ---- 数 ----
    くっついた英数字と _ を最後まで読んでから、形で意味を決める: 42、1_000_000、0xFF、0b1010、0o755 *)
@@ -148,15 +144,16 @@ digits? base := _ -> body |-> body -> unconsScalar? -> {
   }
 };
 
-(* 接頭辞から、何進か: (基数 | 中身) *)
+(* 数の接頭辞と、その基数 *)
+basePrefixes : (Str | Int)*;
+basePrefixes := <("0x" | 16), ("0b" | 2), ("0o" | 8)>;
+
+basePrefix? : Str => (Str | Int) => u'(Int | Str) +| d'();
+basePrefix? w := _ -> (p | b) |-> w -> dropPrefix? p -> { Up(r) |-> (b | r) -> inU ; Down |-> () -> inD };
+
+(* 接頭辞から、何進か: (基数 | 中身)。接頭辞がなければ 10 進 *)
 prefixBase : Str => (Int | Str);
-prefixBase := _ -> w |-> w -> startsWith? "0x" -> {
-  Up |-> (16 | w -> dropBytes 2) ;
-  Down |-> w -> startsWith? "0b" -> {
-    Up |-> (2 | w -> dropBytes 2) ;
-    Down |-> w -> startsWith? "0o" -> { Up |-> (8 | w -> dropBytes 2) ; Down |-> (10 | w) }
-  }
-};
+prefixBase := _ -> w |-> basePrefixes -> find? (basePrefix? w) -> { Up(bw) |-> bw ; Down |-> (10 | w) };
 
 number? : Str => u'Int +| d'();
 number? := _ -> prefixBase -> (base | body) |-> body -> digits? base;
@@ -166,16 +163,16 @@ number? := _ -> prefixBase -> (base | body) |-> body -> digits? base;
 notClose? : Char => u'Char +| d'Char;
 notClose? := _ -> same? '}' -> flip;
 
-(* \u{HEX} の { から後ろ: (その字 | 残り) *)
+(* \u{HEX} の { の後ろ: (その字 | 残り) *)
 hexScalar? : Str => u'(Str | Str) +| d'Str;
-hexScalar? := _ -> s |-> s -> dropBytes 1 -> body |-> body -> skipWhile notClose? -> r |-> r -> startsWith? "}" -> {
+hexScalar? := _ -> body |-> body -> skipWhile notClose? -> r |-> r -> dropPrefix? "}" -> {
   Down |-> "\\u{ が閉じていません" -> inD ;
-  Up |-> r -> between body -> hex |-> hex -> lenBytes -> within? 1 6 -> {
+  Up(after) |-> body -> before r -> hex |-> hex -> scalars -> length -> within? 1 6 -> {
     Down |-> f"\\u{{{hex}}} は Unicode のスカラ値ではありません" -> inD ;
     Up |-> hex -> digits? 16 -> {
       Down |-> f"\\u{{{hex}}} は Unicode のスカラ値ではありません" -> inD ;
       Up(n) |-> n -> fromCodePoint? -> {
-        Up(c) |-> (c -> toStr | r -> dropBytes 1) -> inU ;
+        Up(c) |-> (c -> toStr | after) -> inU ;
         Down |-> f"\\u{{{hex}}} は Unicode のスカラ値ではありません" -> inD
       }
     }
@@ -189,31 +186,41 @@ escape? := _ -> s |-> s -> unconsScalar? -> {
   Up(e | rest) |-> {
     (e = 'n')? -> ("\n" | rest) -> inU ;
     (e = 't')? -> ("\t" | rest) -> inU ;
-    (e = 'u')? -> rest -> startsWith? "{" -> { Up |-> rest -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
-    else -> (rest -> between s | rest) -> inU
+    (e = 'u')? -> rest -> dropPrefix? "{" -> { Up(body) |-> body -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
+    else -> (s -> before rest | rest) -> inU
   }
 };
 
-(* " の後ろ: (中身 | 閉じた後)。ps は読んだ部品(逆順) *)
-strBody? : Str* => Str => u'(Str | Str) +| d'Str;
-rec strBody? ps := _ -> s |-> s -> unconsScalar? -> {
+(* 文字列の中で、特別な字(" \)でないか *)
+notStrSpecial? : Char => u'Char +| d'Char;
+notStrSpecial? := _ -> oneOf? <'"', '\\'> -> flip;
+
+(* " の後ろ: (中身の部品 | 閉じた後)。特別でない字の続きは、まとめて 1 つの部品にする *)
+strPieces? : Str => u'(Str* | Str) +| d'Str;
+rec strPieces? := _ -> s |-> s -> skipWhile notStrSpecial? -> r |-> s -> before r -> run |-> r -> unconsScalar? -> {
   Down |-> "文字列が閉じていません" -> inD ;
   Up(c | rest) |-> {
-    (c = '"')? -> (ps -> reverse -> concat | rest) -> inU ;
-    (c = '\\')? -> rest -> escape? -> { Up(t | r) |-> r -> strBody? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
-    else -> rest -> strBody? ((rest -> between s | ps) -> (:))
+    (c = '"')? -> (<run> | rest) -> inU ;
+    else -> rest -> escape? -> {
+      Up(t | r2) |-> r2 -> strPieces? -> { Up(ps | after) |-> (<run, t> ++ ps | after) -> inU ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    }
   }
 };
+
+(* " の後ろ: (中身 | 閉じた後) *)
+strBody? : Str => u'(Str | Str) +| d'Str;
+strBody? := _ -> strPieces? -> { Up(ps | rest) |-> (ps -> concat | rest) -> inU ; Down(m) |-> m -> inD };
 
 oneChar := "Char は 1 字です('a' のように書き、' で閉じます)";
 noChar := "Char の中身がありません('a' のように 1 字を書きます)";
 
 (* 読んだ字 t が 1 字で、その後ろが ' か *)
 closeChar? : (Str | Str) => u'(Char | Str) +| d'Str;
-closeChar? := _ -> (t | r) |-> r -> startsWith? "'" -> {
+closeChar? := _ -> (t | r) |-> r -> dropPrefix? "'" -> {
   Down |-> oneChar -> inD ;
-  Up |-> t -> unconsScalar? -> {
-    Up(c | more) |-> { (more = "")? -> (c | r -> dropBytes 1) -> inU ; else -> oneChar -> inD } ;
+  Up(after) |-> t -> unconsScalar? -> {
+    Up(c | more) |-> { (more = "")? -> (c | after) -> inU ; else -> oneChar -> inD } ;
     Down |-> oneChar -> inD
   }
 };
@@ -226,28 +233,28 @@ charLit? := _ -> s |-> s -> unconsScalar? -> {
     (c = '\'')? -> noChar -> inD ;
     (c = '\n')? -> noChar -> inD ;
     (c = '\\')? -> rest -> escape? ->? closeChar? ;
-    else -> (rest -> between s | rest) -> closeChar?
+    else -> (s -> before rest | rest) -> closeChar?
   }
 };
 
 (* コメントの中: 閉じた後の残り *)
 comment? : Str => u'Str +| d'Str;
-rec comment? := _ -> s |-> s -> startsWith? "*)" -> {
-  Up |-> s -> dropBytes 2 -> inU ;
+rec comment? := _ -> s |-> s -> dropPrefix? "*)" -> {
+  Up(r) |-> r -> inU ;
   Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> comment? ; Down |-> "コメントが閉じていません" -> inD }
 };
 
-(* 印の始まりの後ろ: 印が閉じた後ろの残り *)
-markEnd? : Str => u'Str +| d'Str;
-rec markEnd? := _ -> s |-> s -> startsWith? "#*)" -> {
-  Up |-> s -> dropBytes 3 -> inU ;
-  Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> markEnd? ; Down |-> "(*# が #*) で閉じていません" -> inD }
+(* 印の中: (閉じる記号の手前までの中身 | 印が閉じた後ろの残り)。inner は印の始まりの後ろ *)
+markEnd? : Str => Str => u'(Str | Str) +| d'Str;
+rec markEnd? inner := _ -> s |-> s -> dropPrefix? "#*)" -> {
+  Up(r) |-> (inner -> before s | r) -> inU ;
+  Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> markEnd? inner ; Down |-> "(*# が #*) で閉じていません" -> inD }
 };
 
 (* 印の中の言葉: 前の空白を飛ばし、次の空白の手前まで *)
 
 markWord : Str => Str;
-markWord := _ -> skipWhile space? -> t |-> t -> skipWhile notSpace? -> between t;
+markWord := _ -> skipWhile space? -> t |-> t -> skipWhile notSpace? -> r |-> t -> before r;
 
 spaced := () -> Gap.Spaced;
 tight := () -> Gap.Tight;
@@ -264,32 +271,39 @@ unclosedF := "f\"…\" が閉じていません";
 fSpecial? : Char => u'Char +| d'Char;
 fSpecial? := _ -> oneOf? <'"', '\\', '{', '}'>;
 
-(* s の先頭から、特別でない字が続くバイトの数。n はここまでに数えた数 *)
-plainLen : Int => Str => Int;
-rec plainLen n := _ -> s |-> s -> unconsScalar? -> {
-  Up(c | rest) |-> c -> fSpecial? -> { Up |-> n ; Down |-> rest -> plainLen (n + (rest -> offset s)) } ;
-  Down |-> n
-};
+notFSpecial? : Char => u'Char +| d'Char;
+notFSpecial? := _ -> fSpecial? -> flip;
 
-(* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字の後ろ)。
-   ps は読んだ部品(先頭に足していくので逆順。最後に reverse で戻す)。特別でない字の続きは、まとめて 1 つの部品にする *)
-fText? : Str* => Str => u'(Str | FStop | Str) +| d'Str;
-rec fText? ps := _ -> s |-> s -> unconsScalar? -> {
+(* f"…" の文字列の部分の部品: (部品の並び | どこで止まったか | 止まった字から | 止まった字の後ろ)。
+   特別でない字の続きは、まとめて 1 つの部品にする *)
+rec fPieces? : Str => u'(Str* | FStop | Str | Str) +| d'Str
+and fMore? : Str => Str => Str => u'(Str* | FStop | Str | Str) +| d'Str;
+
+fPieces? := _ -> s |-> s -> skipWhile notFSpecial? -> r |-> s -> before r -> run |-> r -> unconsScalar? -> {
   Down |-> unclosedF -> inD ;
   Up(c | rest) |-> {
-    (c = '"')? -> (ps -> reverse -> concat | () -> FStop.FEnd | rest) -> inU ;
-    (c = '\\')? -> rest -> escape? -> { Up(t | r) |-> r -> fText? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
-    (c = '{')? -> rest -> startsWith? "{" -> {
-      Up |-> rest -> dropBytes 1 -> fText? (("{" | ps) -> (:)) ;
-      Down |-> (ps -> reverse -> concat | () -> FStop.FCode | rest) -> inU
+    (c = '"')? -> (<run> | () -> FStop.FEnd | r | rest) -> inU ;
+    (c = '\\')? -> rest -> escape? -> { Up(t | r2) |-> r2 -> fMore? run t ; Down(m) |-> m -> inD } ;
+    (c = '{')? -> rest -> dropPrefix? "{" -> {
+      Up(r2) |-> r2 -> fMore? run "{" ;
+      Down |-> (<run> | () -> FStop.FCode | r | rest) -> inU
     } ;
-    (c = '}')? -> rest -> startsWith? "}" -> {
-      Up |-> rest -> dropBytes 1 -> fText? (("}" | ps) -> (:)) ;
+    else -> rest -> dropPrefix? "}" -> {
+      Up(r2) |-> r2 -> fMore? run "}" ;
       Down |-> "f\"…\" の中で波括弧そのものを書くときは、}} と 2 つ重ねます" -> inD
-    } ;
-    else -> s -> plainLen 0 -> n |-> s -> dropBytes n -> r |-> r -> fText? ((r -> between s | ps) -> (:))
+    }
   }
 };
+
+(* 部品 run と t を読んだ後: 続きを読んで、前に足す *)
+fMore? run t := _ -> fPieces? -> {
+  Up(ps | stop | at | after) |-> (<run, t> ++ ps | stop | at | after) -> inU ;
+  Down(m) |-> m -> inD
+};
+
+(* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字から | 止まった字の後ろ) *)
+fText? : Str => u'(Str | FStop | Str | Str) +| d'Str;
+fText? := _ -> fPieces? -> { Up(ps | stop | at | rest) |-> (ps -> concat | stop | at | rest) -> inU ; Down(m) |-> m -> inD };
 
 type Where := WTop +| WCode Int +| WFStr;
 
@@ -305,8 +319,8 @@ outerOf := _ -> (:)? -> { Up(m | outer) |-> outer ; Down |-> <> };
 (* 読んだ字句で、積み重ねがどう変わるか *)
 nextModes : LexMode* => Tok => LexMode*;
 nextModes modes := _ -> {
-  TFOpen |-> (() -> LexMode.ModeFStr | modes) -> (:) ;
-  TSym(w) |-> modes -> whereOf -> {
+  FStrOpen |-> (() -> LexMode.ModeFStr | modes) -> (:) ;
+  SymTok(w) |-> modes -> whereOf -> {
     WCode(d) |-> {
       (w = "{")? -> ((d + 1) -> LexMode.ModeCode | modes -> outerOf) -> (:) ;
       (w = "}")? -> { (d = 0)? -> modes -> outerOf ; else -> ((d - 1) -> LexMode.ModeCode | modes -> outerOf) -> (:) } ;
@@ -321,18 +335,18 @@ nextModes modes := _ -> {
 token : Int => Int => Gap => Tok => Token;
 token a b g := _ -> t |-> (t | (a | b) | g) -> Token.Token;
 
-(* 文字列の部分の中身を、空でなければ TFText にして積む。a と e は中身の区間 *)
+(* 文字列の部分の中身を、空でなければ FStrText にして積む。a と e は中身の区間 *)
 addText : Int => Int => Token* => Str => Token*;
 addText a e acc := _ -> t |-> {
   (t = "")? -> acc ;
-  else -> ((t -> Tok.TFText -> token a e tight) | acc) -> (:)
+  else -> ((t -> Tok.FStrText -> token a e tight) | acc) -> (:)
 };
 
-(* f"…" の文字列の部分を読んだ後の字句: 中身があれば TFText、止まった字の TFClose か { *)
-fTokens : Str => Str => Token* => (Str | FStop | Str) => Token*;
-fTokens src s acc := _ -> (t | stop | r) |-> r -> offset src -> e |-> t -> addText (s -> offset src) (e - 1) acc -> acc1 |-> stop -> {
-  FEnd |-> (() -> Tok.TFClose -> token (e - 1) e tight | acc1) -> (:) ;
-  FCode |-> ("{" -> Tok.TSym -> token (e - 1) e tight | acc1) -> (:)
+(* f"…" の文字列の部分を読んだ後の字句: 中身があれば FStrText、止まった字の FStrClose か { *)
+fTokens : Str => Str => Token* => (Str | FStop | Str | Str) => Token*;
+fTokens src s acc := _ -> (t | stop | at | r) |-> (at -> positionIn src | r -> positionIn src) -> (a | e) |-> t -> addText (s -> positionIn src) a acc -> acc1 |-> stop -> {
+  FEnd |-> (() -> Tok.FStrClose -> token a e tight | acc1) -> (:) ;
+  FCode |-> ("{" -> Tok.SymTok -> token a e tight | acc1) -> (:)
 };
 
 (* f"…" の文字列の部分を読んだ後の積み重ね: 閉じたら外へ、{ なら埋め込みへ *)
@@ -344,27 +358,28 @@ fModes stop := _ -> modes |-> stop -> {
 
 (* ---- 本体 ---- *)
 
-type Kind := KSpace +| KMark +| KComment +| KPercent +| KFStr +| KName +| KNum +| KStr +| KChar +| KHole Int +| KSym (Str | Int) +| KBad;
+(* MarkKind、CommentKind、FStrKind、SymKind は、始まりの記号の後ろの残りを持つ *)
+type Kind := SpaceKind +| MarkKind Str +| CommentKind Str +| PercentKind +| FStrKind Str +| NameKind +| NumKind +| StrKind +| CharKind +| HoleKind Int +| SymKind (Str | Str) +| BadKind;
 
 (* 先頭の字 c(残りは s の全体)が、何の始まりか *)
 kindOf : (Char | Str) => Kind;
 kindOf := _ -> (c | s) |-> c -> space? -> {
-  Up |-> () -> Kind.KSpace ;
-  Down |-> s -> startsWith? "(*" -> {
-    Up |-> s -> startsWith? "(*#" -> { Up |-> () -> Kind.KMark ; Down |-> () -> Kind.KComment } ;
-    Down |-> s -> startsWith? "f\"" -> {
-      Up |-> () -> Kind.KFStr ;
+  Up |-> () -> Kind.SpaceKind ;
+  Down |-> s -> dropPrefix? "(*" -> {
+    Up(r) |-> r -> dropPrefix? "#" -> { Up(inner) |-> inner -> Kind.MarkKind ; Down |-> r -> Kind.CommentKind } ;
+    Down |-> s -> dropPrefix? "f\"" -> {
+      Up(r) |-> r -> Kind.FStrKind ;
       Down |-> c -> nameStart? -> {
-        Up |-> () -> Kind.KName ;
+        Up |-> () -> Kind.NameKind ;
         Down |-> c -> digit? -> {
-          Up |-> () -> Kind.KNum ;
+          Up |-> () -> Kind.NumKind ;
           Down |-> {
-            (c = '"')? -> () -> Kind.KStr ;
-            (c = '\'')? -> () -> Kind.KChar ;
-            (c = '%')? -> () -> Kind.KPercent ;
+            (c = '"')? -> () -> Kind.StrKind ;
+            (c = '\'')? -> () -> Kind.CharKind ;
+            (c = '%')? -> () -> Kind.PercentKind ;
             else -> c -> charIn? '①' '⑳' -> {
-              Up |-> (c -> stepsFrom '①') + 1 -> Kind.KHole ;
-              Down |-> s -> symbolAt? -> { Up(p) |-> p -> Kind.KSym ; Down |-> () -> Kind.KBad }
+              Up |-> (c -> stepsFrom '①') + 1 -> Kind.HoleKind ;
+              Down |-> s -> symbolAt? -> { Up(p) |-> p -> Kind.SymKind ; Down |-> () -> Kind.BadKind }
             }
           }
         }
@@ -375,21 +390,21 @@ kindOf := _ -> (c | s) |-> c -> space? -> {
 
 (* 名前の終わり: 末尾の ? は名前の一部(maximumBy? など) *)
 nameEnd : Str => Str;
-nameEnd := _ -> skipWhile nameCont? -> r |-> r -> startsWith? "?" -> { Up |-> r -> dropBytes 1 ; Down |-> r };
+nameEnd := _ -> skipWhile nameCont? -> r |-> r -> dropPrefix? "?" -> { Up(x) |-> x ; Down(x) |-> x };
 
 (* 字句を 1 つ読む: (種類 | 読んだ後の残り)。s はその字句から始まる残り、more は先頭の 1 字の後ろ *)
 read? : Str => Str => Kind => u'(Tok | Str) +| d'Str;
 read? s more := _ -> {
-  KName |-> more -> nameEnd -> r |-> (r -> between s -> Tok.TName | r) -> inU ;
-  KNum |-> s -> skipWhile wordC? -> r |-> r -> between s -> w |-> w -> number? -> {
-    Up(n) |-> (n -> Tok.TNum | r) -> inU ;
+  NameKind |-> more -> nameEnd -> r |-> (s -> before r -> Tok.NameTok | r) -> inU ;
+  NumKind |-> s -> skipWhile wordC? -> r |-> s -> before r -> w |-> w -> number? -> {
+    Up(n) |-> (n -> Tok.NumTok | r) -> inU ;
     Down |-> f"読めない数です: {w}(書ける形は 42、1_000_000、0xFF、0b1010、0o755。幅の接尾辞 42u8 はまだ読めません)" -> inD
   } ;
-  KStr |-> more -> strBody? <> -> { Up(t | r) |-> (t -> Tok.TStr | r) -> inU ; Down(m) |-> m -> inD } ;
-  KChar |-> more -> charLit? -> { Up(ch | r) |-> (ch -> Tok.TChar | r) -> inU ; Down(m) |-> m -> inD } ;
-  KHole(i) |-> (i -> Tok.THole | more) -> inU ;
-  KSym(t | len) |-> (t -> Tok.TSym | s -> dropBytes len) -> inU ;
-  KFStr |-> (() -> Tok.TFOpen | s -> dropBytes 2) -> inU ;
+  StrKind |-> more -> strBody? -> { Up(t | r) |-> (t -> Tok.StrTok | r) -> inU ; Down(m) |-> m -> inD } ;
+  CharKind |-> more -> charLit? -> { Up(ch | r) |-> (ch -> Tok.CharTok | r) -> inU ; Down(m) |-> m -> inD } ;
+  HoleKind(i) |-> (i -> Tok.HoleTok | more) -> inU ;
+  SymKind(t | r) |-> (t -> Tok.SymTok | r) -> inU ;
+  FStrKind(r) |-> (() -> Tok.FStrOpen | r) -> inU ;
   else |-> "読めない字です" -> inD
 };
 
@@ -398,38 +413,38 @@ read? s more := _ -> {
    acc は読んだ字句(逆順)、s は残り *)
 lexFrom? : Str => Header => LexMode* => Gap => Token* => Str => u'Token* +| d'LexErr;
 rec lexFrom? src core modes gap acc := _ -> s |-> modes -> whereOf -> {
-  WFStr |-> s -> fText? <> -> {
-    Up(t | stop | r) |-> r -> lexFrom? src core (modes -> fModes stop) tight ((t | stop | r) -> fTokens src s acc) ;
-    Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+  WFStr |-> s -> fText? -> {
+    Up(t | stop | at | r) |-> r -> lexFrom? src core (modes -> fModes stop) tight ((t | stop | at | r) -> fTokens src s acc) ;
+    Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
   } ;
   else |-> s -> unconsScalar? -> {
     Down |-> modes -> whereOf -> {
       WTop |-> acc -> reverse -> inU ;
-      else |-> ("f\"…\" の { が閉じていません" | s -> offset src) -> LexErr.LexErr -> inD
+      else |-> ("f\"…\" の { が閉じていません" | s -> positionIn src) -> LexErr.LexErr -> inD
     } ;
     Up(c | more) |-> (c | s) -> kindOf -> k |-> k -> {
-      KSpace |-> more -> lexFrom? src core modes spaced acc ;
-      KComment |-> s -> dropBytes 2 -> comment? -> {
+      SpaceKind |-> more -> lexFrom? src core modes spaced acc ;
+      CommentKind(body) |-> body -> comment? -> {
         Up(r) |-> r -> lexFrom? src core modes spaced acc ;
-        Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+        Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
-      KMark |-> s -> dropBytes 3 -> inner |-> inner -> markEnd? -> {
-        Up(r) |-> (inner | (0 | (inner -> lenBytes) - (r -> lenBytes) - 3)) -> sliceSpan? -> { Up(w) |-> w -> markWord ; Down |-> "" } -> w |-> acc -> (:)? -> {
-          Up(t | ts) |-> ("印(core など)は、ファイルの先頭(コードより前)に置きます" | s -> offset src) -> LexErr.LexErr -> inD ;
-          Down |-> { (w = "core")? -> r -> lexFrom? src (() -> Header.CoreFile) modes spaced acc ; else -> (f"知らない印です: {w}" | s -> offset src) -> LexErr.LexErr -> inD }
+      MarkKind(inner) |-> inner -> markEnd? inner -> {
+        Up(body | r) |-> body -> markWord -> w |-> acc -> (:)? -> {
+          Up(t | ts) |-> ("印(core など)は、ファイルの先頭(コードより前)に置きます" | s -> positionIn src) -> LexErr.LexErr -> inD ;
+          Down |-> { (w = "core")? -> r -> lexFrom? src (() -> Header.CoreFile) modes spaced acc ; else -> (f"知らない印です: {w}" | s -> positionIn src) -> LexErr.LexErr -> inD }
         } ;
-        Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+        Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
-      KPercent |-> core -> {
+      PercentKind |-> core -> {
         CoreFile |-> more -> unconsScalar? -> { Up(c2 | r2) |-> c2 -> nameStart? ; Down |-> () -> inD } -> {
-          Up |-> more -> nameEnd -> r |-> r -> lexFrom? src core modes tight (((r -> between s -> Tok.TName) -> token (s -> offset src) (r -> offset src) gap | acc) -> (:)) ;
-          Down |-> ("読めない字です" | s -> offset src) -> LexErr.LexErr -> inD
+          Up |-> more -> nameEnd -> r |-> r -> lexFrom? src core modes tight (((s -> before r -> Tok.NameTok) -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
+          Down |-> ("読めない字です" | s -> positionIn src) -> LexErr.LexErr -> inD
         } ;
-        PlainFile |-> ("% で始まる名前は、コンパイラが付けた名前です。ファイルの先頭に core の印があるときだけ書けます" | s -> offset src) -> LexErr.LexErr -> inD
+        PlainFile |-> ("% で始まる名前は、コンパイラが付けた名前です。ファイルの先頭に core の印があるときだけ書けます" | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
       else |-> k -> read? s more -> {
-        Up(t | r) |-> r -> lexFrom? src core (t -> nextModes modes) tight ((t -> token (s -> offset src) (r -> offset src) gap | acc) -> (:)) ;
-        Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+        Up(t | r) |-> r -> lexFrom? src core (t -> nextModes modes) tight ((t -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
+        Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       }
     }
   }

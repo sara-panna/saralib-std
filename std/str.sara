@@ -22,6 +22,20 @@ charIn? lo hi := _ -> c |-> (c | lo | hi) -> eachLane codePoint -> (x | l | h) |
 stepsFrom : Char => Char => Int;
 stepsFrom from := _ -> c |-> (c | from) -> eachLane codePoint -> (x | f) |-> x - f;
 
+(* s が p で始まれば、p の後ろを上に。そうでなければ s を下に *)
+dropPrefix? : Str => Str => u'Str +| d'Str;
+dropPrefix? p := _ -> s |-> (s -> lenBytes | p -> lenBytes) -> (n | k) |-> (s | (0 | k)) -> sliceSpan? -> {
+  Up(h) |-> { (h = p)? -> (s | (k | n)) -> sliceSpan? -> { Up(r) |-> r -> 上 ; Down |-> s -> 下 } ; else -> s -> 下 } ;
+  Down |-> s -> 下
+};
+
+(* s が p で終われば、p の手前を上に。そうでなければ s を下に *)
+dropSuffix? : Str => Str => u'Str +| d'Str;
+dropSuffix? p := _ -> s |-> (s -> lenBytes | p -> lenBytes) -> (n | k) |-> (s | (n - k | n)) -> sliceSpan? -> {
+  Up(t) |-> { (t = p)? -> (s | (0 | n - k)) -> sliceSpan? -> { Up(r) |-> r -> 上 ; Down |-> s -> 下 } ; else -> s -> 下 } ;
+  Down |-> s -> 下
+};
+
 (* 字が数字(0 から 9)か *)
 digit? : Char => u'Char +| d'Char;
 digit? := _ -> charIn? '0' '9';

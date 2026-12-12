@@ -6,7 +6,7 @@
      length、reverse、find?、noneOf?、each?、same?、flip、carrying、lookup?、zip、splitAt、only?、pair?
 
    map、fold_left、fold_right は、いまは cotta の prelude.sara にある(どこにも書かずに使える)。
-   ++ は仕様にあるが、cotta にはまだない。
+   ++ は仕様にあり、cotta では prelude の std'append を呼ぶ(core の中でも、リストをつなぐのはこれを使う)。
 
    条件は「センサー」で渡す: A => u'B +| d'C。上に出たものが「合う」、下が「合わない」。
    真偽の型は持たない(Core が真偽を持たないのと同じ考え)。 *)
@@ -140,6 +140,13 @@ rec zip ys := _ -> xs |-> xs -> (:)? -> {
   Up(x | xr) |-> ys -> (:)? -> { Up(y | yr) |-> ((x | y) | xr -> zip yr) -> (:) ; Down |-> <> } ;
   Down |-> <>
 };
+
+(* 番号を付ける: <a, b> -> numbered は <(1 | a), (2 | b)>。番号は束の _.1 と同じく 1 から *)
+numberedFrom : Int => A* => (Int | A)*;
+rec numberedFrom i := _ -> (:)? -> { Up(h | t) |-> ((i | h) | t -> numberedFrom (i + 1)) -> (:) ; Down |-> <> };
+
+numbered : A* => (Int | A)*;
+numbered := _ -> numberedFrom 1;
 
 (* 先頭から n 個と、その残り *)
 splitAt : Int => A* => (A* | A*);
