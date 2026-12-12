@@ -164,7 +164,7 @@ tyVarTail? := _ -> r |-> r -> unconsScalar? -> {
 };
 tyVarName? : Str => u'Str +| d'Str;
 tyVarName? := _ -> n |-> n -> unconsScalar? -> {
-  Up(c | rest) |-> c -> codePoint -> within? 65 90 -> { Up |-> rest -> tyVarTail? -> carrying n ; Down |-> n -> inD } ;
+  Up(c | rest) |-> c -> charIn? 'A' 'Z' -> { Up |-> rest -> tyVarTail? -> carrying n ; Down |-> n -> inD } ;
   Down |-> n -> inD
 };
 

@@ -10,13 +10,21 @@ type Span := ( start: Int | end: Int );
 scalars : Str => Char*;
 rec scalars := _ -> unconsScalar? -> { Up(c | rest) |-> (c | rest -> scalars) -> (:) ; Down |-> <> };
 
-(* 字が数字(0 から 9)か *)
-digit? : Char => u'Char +| d'Char;
-digit? := _ -> c |-> (c | '0' | '9') -> eachLane codePoint -> (x | lo | hi) |-> {
-  (x < lo)? -> c -> 下 ;
-  (hi < x)? -> c -> 下 ;
+(* 字 c が lo から hi までの字か(両端を含む。順はコードポイントの順) *)
+charIn? : Char => Char => Char => u'Char +| d'Char;
+charIn? lo hi := _ -> c |-> (c | lo | hi) -> eachLane codePoint -> (x | l | h) |-> {
+  (x < l)? -> c -> 下 ;
+  (h < x)? -> c -> 下 ;
   else -> c -> 上
 };
+
+(* 字 c が、字 from からいくつ先か(from 自身は 0) *)
+stepsFrom : Char => Char => Int;
+stepsFrom from := _ -> c |-> (c | from) -> eachLane codePoint -> (x | f) |-> x - f;
+
+(* 字が数字(0 から 9)か *)
+digit? : Char => u'Char +| d'Char;
+digit? := _ -> charIn? '0' '9';
 
 (* 区切り sep をはさんでつなぐ *)
 join : Str => Str* => Str;
