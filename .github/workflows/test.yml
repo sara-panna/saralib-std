@@ -1,0 +1,44 @@
+name: test
+
+# saralib-std のテスト(tests/run.sh)を、cotta の isara と sara2c で走らせる。
+# cotta が private のときは、cotta を読めるトークンを COTTA_TOKEN という secret に入れておく。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: saralib-std
+
+      - uses: actions/checkout@v4
+        with:
+          repository: sara-panna/cotta
+          path: cotta
+          token: ${{ secrets.COTTA_TOKEN || github.token }}
+
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: 5
+
+      - name: build cotta
+        working-directory: cotta
+        run: |
+          opam install -y dune
+          if ls *.opam >/dev/null 2>&1; then
+            opam install -y . --deps-only
+          fi
+          opam exec -- dune build
+
+      - name: run tests
+        working-directory: saralib-std
+        run: COTTA="$GITHUB_WORKSPACE/cotta" sh tests/run.sh
