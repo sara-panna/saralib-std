@@ -1,5 +1,5 @@
-(* 出力: main = <"type T A := X +| Y (Int | Str);", "rec f : Int => u'Int +| d'();", "f x := (x -> { X |-> 1 ; Y(a | b) |-> a ; else |-> 3 } -> g ->? h);", "main := (<1, 2> -> (map (fn [ (_ + 1) ])) -> (a | b) |-> { ((a < b))? -> ((a | b)).2 ; else -> (_).1 });", "use core.lex;", "ガードの最後には else -> 式 が必要です @21", "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ]) @9", "ここには ) が必要です @11"> *)
-(* core.parse と core.write: 読んで書き戻す(式は組み立てた順に括弧で包む)。最後の 3 つは読めない例 *)
+(* 出力: main = <"type T A := X +| Y (Int | Str);", "rec f : Int => u'Int +| d'();", "f x := (x -> { X |-> 1 ; Y(a | b) |-> a ; else |-> 3 } -> g ->? h);", "main := (<1, 2> -> (map (fn [ (_ + 1) ])) -> (a | b) |-> { ((a < b))? -> ((a | b)).2 ; else -> (_).1 });", "use core.lex;", "x := (3 -> (same 3 ?) -> ((nth (i + 1)) 2 ?) -> (keep even?));", "ガードの最後には else -> 式 が必要です @21", "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ]) @9", "ここには ) が必要です @11"> *)
+(* core.parse と core.write: 読んで書き戻す(式は組み立てた順に括弧で包む)。終わりの問いの ? は、名前に付かないよう空けて書く。最後の 3 つは読めない例 *)
 use core.parse;
 use core.write;
 
@@ -15,6 +15,7 @@ main := <"type T A := X +| Y (Int | Str);",
          "f x := x -> { X |-> 1 ; Y(a | b) |-> a ; else |-> 3 } -> g ->? h;",
          "main := <1, 2> -> map (fn [ _ + 1 ]) -> (a | b) |-> { (a < b)? -> (a | b).2 ; else -> ① };",
          "use core.lex;",
+         "x := 3 -> same 3? -> nth (i + 1) 2? -> keep even?;",
          "x := { (1 = 2)? -> 3 };",
          "x := map fn [ _ ];",
          "x := (1 | 2;"> -> map roundtrip;

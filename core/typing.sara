@@ -52,6 +52,17 @@ nodeIn := _ -> (sp | n) |-> n;
 endsWithQ? : Str => u'Str +| d'Str;
 endsWithQ? := _ -> s |-> s -> dropSuffix? "?" -> answerWith s;
 
+(* 試みの印: try で始まり、次の字が英小文字でない(tryEval、try読む、try。trying は印なし) *)
+tryMark? : Str => u'Str +| d'Str;
+tryMark? := _ -> s |-> s -> dropPrefix? "try" -> {
+  Up(r) |-> r -> unconsScalar? -> { Up(c | t) |-> c -> charIn? 'a' 'z' -> flip -> answerWith s ; Down |-> s -> inU } ;
+  Down |-> s -> inD
+};
+
+(* 成否を返す名前か: 問いの印(? で終わる)か、試みの印がある(sara-lang の言語仕様「名前の印」、2026-12-12) *)
+railMarked? : Str => u'Str +| d'Str;
+railMarked? := _ -> any? <endsWithQ?, tryMark?>;
+
 localsOf : TyEnv => (Str | Ty)*;
 localsOf := _ -> { TyEnv(ls | gs | cs | ns | as | bs) |-> ls };
 globalsOf : TyEnv => (Str | Ty)*;
@@ -410,6 +421,17 @@ rec calleeName := _ -> nodeIn -> {
   EDotIdent(x) |-> x -> inU ;
   EApp(f | a) |-> f -> calleeName ;
   else |-> () -> inD
+};
+
+(* ->? の後ろが flat なら、上にその名前。lift なら下(fn [ ] は "") *)
+flatName? : Expr Span => u'Str +| d'Str;
+flatName? := _ -> calleeName -> { Up(nm) |-> nm -> railMarked? ; Down |-> "" -> inD };
+
+(* ->? の後ろに置けるもの: 関数(名前、呼び出し、fn [ ]) *)
+calleeOk? : Expr Span => u'(Expr Span) +| d'(Expr Span);
+calleeOk? := _ -> r |-> r -> calleeName -> {
+  Up |-> r -> inU ;
+  Down |-> r -> nodeIn -> { EFnBox(b) |-> r -> inU ; else |-> r -> inD }
 };
 
 arithOp? : Str => u'Str +| d'Str;
@@ -819,7 +841,8 @@ infer? env p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   } ;
   ETry(l | r) |-> st -> try? env (() -> Want.Free) p at l r ;
   ERecv(xs | b) |-> "(名前) |-> は、パイプの段として書きます(-> の後)" -> errAt at ;
-  EBranch(as | fb) |-> "分岐は -> の後に書きます" -> errAt at
+  EBranch(as | fb) |-> "分岐は -> の後に書きます" -> errAt at ;
+  EQCall(c) |-> "終わりの ? は、問いの名前の呼び出しの後ろに書きます" -> errAt at
 };
 
 check? env w p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
@@ -1064,20 +1087,21 @@ perLane? env want i q f ls := _ -> st |-> ls -> (:)? -> {
   Down |-> (<> | st) -> inU
 };
 
-(* a ->? f。左は 2 レール。上の中身だけを f に渡す。f の名前が ? で終われば、成否は f が返す(flat)。そうでなければ上に包む(lift) *)
+(* a ->? f。左は 2 レール。上の中身だけを f に渡す。f の名前に成否の印(問いの ? か試みの try)があれば、成否は f が返す(flat)。
+   そうでなければ上に包む(lift)。fn [ ] は lift、try (fn [ ]) は flat *)
 try? env want p at l r := _ -> st |-> st -> infer? env (p -> childAt 1) l -> {
   Up(tl | s2) |-> tl -> follow s2 -> {
-    TSum(u | d) |-> r -> calleeName -> {
-      Up(name) |-> s2 -> infer? (env -> noInput) (p -> childAt 2) r -> {
+    TSum(u | d) |-> r -> calleeOk? -> {
+      Up |-> s2 -> infer? (env -> noInput) (p -> childAt 2) r -> {
         Up(tf | s3) |-> tf -> follow s3 -> {
           TFun(pa | res) |-> s3 -> fitAt? at pa u -> {
-            Up(s4) |-> name -> endsWithQ? -> {
-              Up |-> res -> follow s4 -> {
+            Up(s4) |-> r -> flatName? -> {
+              Up(name) |-> res -> follow s4 -> {
                 TSum(u2 | d2) |-> s4 -> joinAt? at (() -> Want.Free) p <res, (p -> varAt (0 - 3) | d) -> Ty.TSum> -> {
                   Up(t | s5) |-> s5 -> settle? at want t ;
                   Down(m) |-> m -> inD
                 } ;
-                else |-> f"{name} は ? で終わる名前なので、上か下の値を返します({res -> showTy s4} を返しています)" -> errAt at
+                else |-> f"{name} は成否を返す名前(問いの ? か試みの try)なので、上か下の値を返します({res -> showTy s4} を返しています)" -> errAt at
               } ;
               Down |-> s4 -> settle? at want ((res | d) -> Ty.TSum)
             } ;
@@ -1087,7 +1111,7 @@ try? env want p at l r := _ -> st |-> st -> infer? env (p -> childAt 1) l -> {
         } ;
         Down(m) |-> m -> inD
       } ;
-      Down |-> "->? の後ろには、関数(名前か呼び出し)を置きます" -> errAt at
+      Down |-> "->? の後ろには、関数(名前、呼び出し、fn [ ])を置きます" -> errAt at
     } ;
     else |-> f"->? の左は、上か下の値です({tl -> showTy s2})" -> errAt at
   } ;
@@ -1330,6 +1354,7 @@ preludeSrc := <
   "unconsScalar? : Str => u'(Char | Str) +| d'(); fromCodePoint? : Int => u'Char +| d'();",
   "sliceSpan? : (Str | (Int | Int)) => u'Str +| d'();",
   "map : (A => B) => [A* => B*];",
+  "try : (A => B) => A => B;",
   "fold_left : B => ((A | B) => B) => [A* => B];",
   "fold_right : ( ((A | B) => B) | (() => B) ) => [A* => B];"
 > -> join "\n";

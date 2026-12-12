@@ -1,4 +1,4 @@
-(* 出力: main = <"(7 | 3 | -3)", "(\"緑\" | \"ほか\")", "6", "((2 | 3) | <2, 3>)", "([1.1 2] | [1.2 \"零\"])", "(<\"a\", \"b\", \"c\"> | \"x3y\")", "(5 | 0 | 4)"> *)
+(* 出力: main = <"(7 | 3 | -3)", "(\"緑\" | \"ほか\")", "6", "((2 | 3) | <2, 3>)", "([1.1 2] | [1.2 \"零\"])", "(<\"a\", \"b\", \"c\"> | \"x3y\")", "(\"Up\" | \"Down\" | \"Up\" | [1.1 2] | [1.2 0] | [1.1 4] | [1.1 2] | [1.1 5])", "(5 | 0 | 4)"> *)
 (* core.lower: 小さいプログラムを Core に下ろして、eval.core_eval で走らせる(std なし、標準の先頭 preludeSrc だけ) *)
 use core.parse;
 use core.tidy;
@@ -54,5 +54,7 @@ main := (<
   "add : (Int | Int) => Int;\nadd := _ -> (a | b) |-> a + b;\nsum : Int* => Int;\nsum := _ -> fold_left 0 add;\nmain := <1, 2, 3> -> sum;",
   "inc : Int => Int;\ninc := _ -> x |-> x + 1;\nmain := ((1 | 2) -> eachLane inc | <1, 2> -> map inc);",
   "half? : Int => u'Int +| d'Str;\nhalf? := _ -> { (_ = 0)? -> \"零\" -> inD ; else -> _ / 2 -> inU };\nq : Int => u'Int +| d'Str;\nq := _ -> half? ->? half?;\nmain := (8 -> q | 0 -> q);",
-  "n : Str;\nn := \"3\";\nmain := (<\"a\", \"b\"> ++ <\"c\"> | f\"x{n}y\");"
+  "n : Str;\nn := \"3\";\nmain := (<\"a\", \"b\"> ++ <\"c\"> | f\"x{n}y\");",
+  (* 名前の印: 呼び出しの終わりの問いの ?、試みの try、->? の後ろの fn [ ] と try (fn [ ]) *)
+  "same? : Int => Int => u'Int +| d'Int;\nsame? y := _ -> { (_ = y)? -> _ -> inU ; else -> _ -> inD };\nok : u'A +| d'B => Str;\nok := _ -> { Up(v) |-> \"Up\" ; Down(v) |-> \"Down\" };\ny : Int;\ny := 3;\ntryHalf : Int => u'Int +| d'Int;\ntryHalf := _ -> { (_ = 0)? -> _ -> inD ; else -> _ / 2 -> inU };\ntrying : Int => Int;\ntrying := _ -> x |-> x + 1;\nmain := (3 -> same 3? -> ok | 4 -> same y? -> ok | 4 -> same (1 + 3)? -> ok | 8 -> tryHalf ->? tryHalf | 0 -> tryHalf ->? tryHalf | 6 -> tryHalf ->? fn [ _ + 1 ] | 8 -> tryHalf ->? try (fn [ _ -> tryHalf ]) | 8 -> tryHalf ->? trying);"
 > -> map go) ++ <"hd : Int* => Int;\nhd := fn [ xs |-> xs -> uncons ( fn [ p |-> p.1 ] | fn [ () |-> 0 ] ) ];\n%a := 4;\nmain := (<5, 6> -> hd | <> -> hd | %a);" -> goCore>;

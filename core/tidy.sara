@@ -1,6 +1,6 @@
 (* sara2core の「そろえる」段: 形と名前だけでわかるエラーを出す。use core.tidy; で読む。
-   仕様(compiler-architecture.md)の 2 段目。いまは字句と構文が Decl を直接作るので、表記の違いを消す仕事はなく、
-   ここでは型を見ずにわかる名前の規則だけを確かめる。
+   仕様(compiler-architecture.md)の 2 段目。いまは字句と構文が Decl を直接作るので、表記の違いを消す仕事はほとんどなく、
+   ここでは型を見ずにわかる名前の規則を確かめて、呼び出しの終わりの問いの ? がどの名前の印かを見分ける(下の「名前の印」)。
    - 名前は使われるより上で定義する。rec のない定義は自分を呼べない(仕様の言語仕様の rec の節)
    - rec a : 型 and b : 型; の組: 仲間の定義に rec を付けない、全員を定義する、全員そろうまで組の外から使わない
    - 構成子の名前と別名は、定義、引数、受ける名前に使えない。std' で始まる名前は使えない
@@ -111,50 +111,167 @@ askCall? s ls a := _ -> f |-> f -> (sp | n) |-> n -> {
   else |-> f -> inD
 };
 
-(* 式の中の名前を確かめる *)
-rec walk? : Seen => Str* => Expr Span => u'() +| d'SyntaxErr
-and walkAll? : Seen => Str* => (Expr Span)* => u'() +| d'SyntaxErr
-and walkArms? : Seen => Str* => (Pat | Expr Span)* => u'() +| d'SyntaxErr
-and walkGuards? : Seen => Str* => (Expr Span | Expr Span)* => u'() +| d'SyntaxErr;
+(* ---- 名前の印: 呼び出しの終わりの問いの ?(sara-lang の言語仕様「名前の印」、2026-12-12) ----
+   頭の名前が ? なしでは見つからず、? 付きで見つかるとき、終わりの ? はその名前の印。
+   x -> same 3? の ? は、構文の段が EQCall にしてある。x -> same y? の y? と、xs -> nth (i + 1)? の ( )? は、ここで見る。
+   keep even? は keep があるので、even? を keep に渡す形のまま。前の書き方(same? y)は、頭の名前がそのまま見つかるので、そのまま。
+   cotta の stage0(front.ml の resolve_q)と同じ見分け方 *)
 
-walk? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
-  EVar(x) |-> x -> useOk? s ls at ;
-  EProj(i | t) |-> t -> walk? s ls ;
-  EApp(f | a) |-> f -> askCall? s ls a -> { Up |-> a -> walk? s ls ; Down |-> <f, a> -> walkAll? s ls } ;
-  ETuple(xs) |-> xs -> walkAll? s ls ;
-  EList(xs) |-> xs -> walkAll? s ls ;
-  EInterpol(xs) |-> xs -> walkAll? s ls ;
-  EBox(b) |-> b -> walk? s ls ;
-  ESensorCond(c) |-> c -> walk? s ls ;
-  EBranchGuard(gs | fb) |-> gs -> walkGuards? s ls -> { Up |-> fb -> walk? s ls ; Down(m) |-> m -> inD } ;
-  EOp(o | l | r) |-> <l, r> -> walkAll? s ls ;
-  EPipe(l | r) |-> <l, r> -> walkAll? s ls ;
-  ETry(l | r) |-> <l, r> -> walkAll? s ls ;
-  ERecv(xs | b) |-> xs -> namesOk? s at -> { Up |-> b -> walk? s (xs ++ ls) ; Down(m) |-> m -> inD } ;
-  EFnBox(b) |-> b -> walk? s ls ;
-  EBranch(as | fb) |-> as -> walkArms? s ls -> {
-    Up |-> fb -> { Present(b) |-> b -> walk? s ls ; Absent |-> () -> inU } ;
+(* 名前が見つかるか(受けた名前、ここまでに定義した名前、Core の関数、構成子) *)
+found? : Seen => Str* => Str => u'Str +| d'Str;
+found? s ls := _ -> any? <oneOf? ls, oneOf? (s -> seenScope), oneOf? (s -> seenPrims), oneOf? (s -> seenCtors)>;
+
+(* 呼び出しの頭の名前(f a b の f) *)
+headName? : Expr Span => u'Str +| d'();
+rec headName? := _ -> e |-> e -> (sp | n) |-> n -> { EApp(f | a) |-> f -> headName? ; EVar(x) |-> x -> inU ; else |-> () -> inD };
+
+(* 呼び出しの頭の名前を h にかえる *)
+withHead : Str => Expr Span => Expr Span;
+rec withHead h := _ -> e |-> e -> (sp | n) |-> n -> {
+  EApp(f | a) |-> (sp | (f -> withHead h | a) -> Node.EApp) ;
+  EVar(x) |-> (sp | h -> Node.EVar) ;
+  else |-> e
+};
+
+(* 入力(_)を使う式か。cotta の uses_input と同じ *)
+rec readsInput? : Expr Span => u'() +| d'()
+and anyReads? : (Expr Span)* => u'() +| d'()
+and guardReads? : (Expr Span | Expr Span)* => u'() +| d'();
+readsInput? := _ -> e |-> e -> (sp | n) |-> n -> {
+  EHole |-> () -> inU ;
+  EProj(i | t) |-> t -> readsInput? ;
+  ETuple(xs) |-> xs -> anyReads? ;
+  EList(xs) |-> xs -> anyReads? ;
+  ESensorCond(c) |-> c -> readsInput? ;
+  EApp(f | a) |-> <f, a> -> anyReads? ;
+  EQCall(c) |-> c -> readsInput? ;
+  EOp(o | a | b) |-> <a, b> -> anyReads? ;
+  EPipe(l | r) |-> l -> readsInput? ;
+  EBranchGuard(gs | fb) |-> fb -> readsInput? -> { Up |-> () -> inU ; Down |-> gs -> guardReads? } ;
+  else |-> () -> inD
+};
+anyReads? := _ -> (:)? -> { Up(e | rest) |-> e -> readsInput? -> { Up |-> () -> inU ; Down |-> rest -> anyReads? } ; Down |-> () -> inD };
+guardReads? := _ -> (:)? -> { Up(g | rest) |-> g -> (c | b) |-> <c, b> -> anyReads? -> { Up |-> () -> inU ; Down |-> rest -> guardReads? } ; Down |-> () -> inD };
+
+(* 終わりの引数の印をはずす: ? 付きの名前(y?)か、入力を使わない ( 式 )? なら上 *)
+unmarkLast? : Expr Span => u'(Expr Span) +| d'();
+unmarkLast? := _ -> a |-> a -> (sp | n) |-> n -> {
+  EVar(x) |-> x -> dropSuffix? "?" -> { Up(y) |-> (sp | y -> Node.EVar) -> inU ; Down |-> () -> inD } ;
+  ESensorCond(c) |-> c -> readsInput? -> { Up |-> () -> inD ; Down |-> c -> inU } ;
+  else |-> () -> inD
+};
+
+(* 1 つの式の終わりの ? を見分ける。EQCall は、はずすか、エラー *)
+markQ? : Seen => Str* => Expr Span => u'(Expr Span) +| d'SyntaxErr;
+markQ? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
+  EQCall(c) |-> c -> headName? -> {
+    Up(h) |-> f"{h}?" -> q |-> q -> found? s ls -> {
+      Up |-> h -> found? s ls -> {
+        Up |-> f"{h} と {q} の両方があるので、終わりの ? がどちらの印か決まりません" -> oops at ;
+        Down |-> c -> withHead q -> inU
+      } ;
+      Down |-> h -> found? s ls -> {
+        Up |-> f"終わりの ? は、問いの名前の印です。{h} は問いではありません({q} がありません)" -> oops at ;
+        Down |-> f"{q} はまだ定義されていません" -> oops at
+      }
+    } ;
+    Down |-> "終わりの ? は、問いの名前の呼び出し(x -> same y?)の後ろに書きます" -> oops at
+  } ;
+  EApp(f | a) |-> e -> headName? -> {
+    Up(h) |-> f"{h}?" -> q |-> h -> found? s ls -> {
+      Up |-> e -> inU ;
+      Down |-> q -> found? s ls -> {
+        Up |-> a -> unmarkLast? -> { Up(a2) |-> (sp | (f -> withHead q | a2) -> Node.EApp) -> inU ; Down |-> e -> inU } ;
+        Down |-> e -> inU
+      }
+    } ;
+    Down |-> e -> inU
+  } ;
+  else |-> e -> inU
+};
+
+(* 確かめた結果が上なら x を上に *)
+okThen : A => u'() +| d'SyntaxErr => u'A +| d'SyntaxErr;
+okThen x := _ -> { Up |-> x -> inU ; Down(m) |-> m -> inD };
+
+(* 木をそのまま返す(区間 sp の節 n) *)
+back : Span => Node Span => u'(Expr Span) +| d'SyntaxErr;
+back sp := _ -> n |-> (sp | n) -> inU;
+
+(* 式の中の名前を確かめて、終わりの ? を見分けた木を返す *)
+rec walk? : Seen => Str* => Expr Span => u'(Expr Span) +| d'SyntaxErr
+and walkNode? : Seen => Str* => Expr Span => u'(Expr Span) +| d'SyntaxErr
+and walk2? : Seen => Str* => (Expr Span | Expr Span) => u'(Expr Span | Expr Span) +| d'SyntaxErr
+and walkAll? : Seen => Str* => (Expr Span)* => u'(Expr Span)* +| d'SyntaxErr
+and walkArms? : Seen => Str* => (Pat | Expr Span)* => u'(Pat | Expr Span)* +| d'SyntaxErr
+and walkGuards? : Seen => Str* => (Expr Span | Expr Span)* => u'(Expr Span | Expr Span)* +| d'SyntaxErr;
+
+walk? s ls := _ -> markQ? s ls ->? walkNode? s ls;
+
+walkNode? s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
+  EVar(x) |-> x -> useOk? s ls at -> okThen e ;
+  EProj(i | t) |-> t -> walk? s ls -> { Up(t2) |-> (i | t2) -> Node.EProj -> back sp ; Down(m) |-> m -> inD } ;
+  EApp(f | a) |-> f -> askCall? s ls a -> {
+    Up |-> a -> walk? s ls -> { Up(a2) |-> (f | a2) -> Node.EApp -> back sp ; Down(m) |-> m -> inD } ;
+    Down |-> (f | a) -> walk2? s ls -> { Up(fa) |-> fa -> Node.EApp -> back sp ; Down(m) |-> m -> inD }
+  } ;
+  ETuple(xs) |-> xs -> walkAll? s ls -> { Up(ys) |-> ys -> Node.ETuple -> back sp ; Down(m) |-> m -> inD } ;
+  EList(xs) |-> xs -> walkAll? s ls -> { Up(ys) |-> ys -> Node.EList -> back sp ; Down(m) |-> m -> inD } ;
+  EInterpol(xs) |-> xs -> walkAll? s ls -> { Up(ys) |-> ys -> Node.EInterpol -> back sp ; Down(m) |-> m -> inD } ;
+  EBox(b) |-> b -> walk? s ls -> { Up(b2) |-> b2 -> Node.EBox -> back sp ; Down(m) |-> m -> inD } ;
+  ESensorCond(c) |-> c -> walk? s ls -> { Up(c2) |-> c2 -> Node.ESensorCond -> back sp ; Down(m) |-> m -> inD } ;
+  EBranchGuard(gs | fb) |-> gs -> walkGuards? s ls -> {
+    Up(gs2) |-> fb -> walk? s ls -> { Up(fb2) |-> (gs2 | fb2) -> Node.EBranchGuard -> back sp ; Down(m) |-> m -> inD } ;
     Down(m) |-> m -> inD
   } ;
-  else |-> () -> inU
+  EOp(o | l | r) |-> (l | r) -> walk2? s ls -> { Up(lr) |-> lr -> (l2 | r2) |-> (o | l2 | r2) -> Node.EOp -> back sp ; Down(m) |-> m -> inD } ;
+  EPipe(l | r) |-> (l | r) -> walk2? s ls -> { Up(lr) |-> lr -> Node.EPipe -> back sp ; Down(m) |-> m -> inD } ;
+  ETry(l | r) |-> (l | r) -> walk2? s ls -> { Up(lr) |-> lr -> Node.ETry -> back sp ; Down(m) |-> m -> inD } ;
+  ERecv(xs | b) |-> xs -> namesOk? s at -> {
+    Up |-> b -> walk? s (xs ++ ls) -> { Up(b2) |-> (xs | b2) -> Node.ERecv -> back sp ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  EFnBox(b) |-> b -> walk? s ls -> { Up(b2) |-> b2 -> Node.EFnBox -> back sp ; Down(m) |-> m -> inD } ;
+  EBranch(as | fb) |-> as -> walkArms? s ls -> {
+    Up(as2) |-> fb -> {
+      Present(b) |-> b -> walk? s ls -> { Up(b2) |-> (as2 | b2 -> Opt.Present) -> Node.EBranch -> back sp ; Down(m) |-> m -> inD } ;
+      Absent |-> (as2 | fb) -> Node.EBranch -> back sp
+    } ;
+    Down(m) |-> m -> inD
+  } ;
+  else |-> e -> inU
+};
+
+walk2? s ls := _ -> (l | r) |-> l -> walk? s ls -> {
+  Up(l2) |-> r -> walk? s ls -> { Up(r2) |-> (l2 | r2) -> inU ; Down(m) |-> m -> inD } ;
+  Down(m) |-> m -> inD
 };
 
 walkAll? s ls := _ -> (:)? -> {
-  Up(e | rest) |-> e -> walk? s ls -> { Up |-> rest -> walkAll? s ls ; Down(m) |-> m -> inD } ;
-  Down |-> () -> inU
+  Up(e | rest) |-> e -> walk? s ls -> {
+    Up(e2) |-> rest -> walkAll? s ls -> { Up(r2) |-> (e2 | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down |-> <> -> inU
 };
 
 walkArms? s ls := _ -> (:)? -> {
   Up(a | rest) |-> a -> (p | b) |-> b -> exprAt -> at |-> p -> patNames -> xs |-> xs -> namesOk? s at -> {
-    Up |-> b -> walk? s (xs ++ ls) -> { Up |-> rest -> walkArms? s ls ; Down(m) |-> m -> inD } ;
+    Up |-> b -> walk? s (xs ++ ls) -> {
+      Up(b2) |-> rest -> walkArms? s ls -> { Up(r2) |-> ((p | b2) | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
+      Down(m) |-> m -> inD
+    } ;
     Down(m) |-> m -> inD
   } ;
-  Down |-> () -> inU
+  Down |-> <> -> inU
 };
 
 walkGuards? s ls := _ -> (:)? -> {
-  Up(g | rest) |-> g -> (c | b) |-> <c, b> -> walkAll? s ls -> { Up |-> rest -> walkGuards? s ls ; Down(m) |-> m -> inD } ;
-  Down |-> () -> inU
+  Up(g | rest) |-> g -> walk2? s ls -> {
+    Up(g2) |-> rest -> walkGuards? s ls -> { Up(r2) |-> (g2 | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
+    Down(m) |-> m -> inD
+  } ;
+  Down |-> <> -> inU
 };
 
 (* ---- 宣言を上から順に ---- *)
@@ -214,12 +331,12 @@ gotMember n g := _ -> s |-> g -> (ms | got) |-> (ms | n -> consTo got) -> g2 |->
     Down |-> s2
   };
 
-(* 定義 1 つ *)
-tidyDef? : Str => Recursion => Str* => Expr Span => Seen => u'Seen +| d'SyntaxErr;
+(* 定義 1 つ。確かめたあとの Seen と、終わりの ? を見分けた本体 *)
+tidyDef? : Str => Recursion => Str* => Expr Span => Seen => u'(Seen | Expr Span) +| d'SyntaxErr;
 tidyDef? n r ps body := _ -> s |-> body -> exprAt -> at |-> body -> nickDef? ps -> {
   Up |-> n -> ctorish? s -> {
     Up |-> f"{n} は定義済みの構成子です" -> oops at ;
-    Down |-> body -> walk? s <> -> { Up |-> s -> addNick n -> defined <n> -> inU ; Down(m) |-> m -> inD }
+    Down |-> body -> walk? s <> -> { Up(b2) |-> (s -> addNick n -> defined <n> | b2) -> inU ; Down(m) |-> m -> inD }
   } ;
   Down |-> (n | ps) -> (:) -> namesOk? s at -> {
     Up |-> n -> oneOf? (s -> seenScope) -> {
@@ -229,11 +346,11 @@ tidyDef? n r ps body := _ -> s |-> body -> exprAt -> at |-> body -> nickDef? ps 
           Recursive |-> f"{n} は rec の組で宣言してあります。定義には rec を付けません" -> oops at ;
           NotRecursive |-> n -> oneOf? got -> {
             Up |-> f"{n} は定義済みです" -> oops at ;
-            Down |-> body -> walk? (s -> defined ms) ps -> { Up |-> s -> gotMember n g -> inU ; Down(m) |-> m -> inD }
+            Down |-> body -> walk? (s -> defined ms) ps -> { Up(b2) |-> (s -> gotMember n g | b2) -> inU ; Down(m) |-> m -> inD }
           }
         } ;
         Down |-> r -> { Recursive |-> s -> defined <n> ; NotRecursive |-> s } -> inner |-> body -> walk? inner ps -> {
-          Up |-> s -> defined <n> -> inU ;
+          Up(b2) |-> (s -> defined <n> | b2) -> inU ;
           Down(m) |-> m -> inD
         }
       }
@@ -255,15 +372,27 @@ groupDecl? ms := _ -> s |-> ms -> count -> k |-> {
   }
 };
 
-rec decls? : (Decl Span)* => Seen => u'Seen +| d'SyntaxErr;
-rec decls? ds := _ -> s |-> ds -> (:)? -> {
-  Up(d | rest) |-> d -> {
-    DType(n | ps | body) |-> s -> tidyType? n body ;
-    DDef(n | r | ps | body) |-> s -> tidyDef? n r ps body ;
-    DRecGroup(ms) |-> s -> groupDecl? ms ;
-    else |-> s -> inU
-  } -> { Up(s2) |-> s2 -> decls? rest ; Down(m) |-> m -> inD } ;
-  Down |-> s -> inU
+(* 確かめた Seen に、宣言 d をそえる *)
+withDecl : Decl Span => u'Seen +| d'SyntaxErr => u'(Seen | Decl Span) +| d'SyntaxErr;
+withDecl d := _ -> { Up(s2) |-> (s2 | d) -> inU ; Down(m) |-> m -> inD };
+
+(* 宣言 1 つ。定義は、終わりの ? を見分けた本体にかえる *)
+tidyDecl? : Seen => Decl Span => u'(Seen | Decl Span) +| d'SyntaxErr;
+tidyDecl? s := _ -> d |-> d -> {
+  DType(n | ps | body) |-> s -> tidyType? n body -> withDecl d ;
+  DDef(n | r | ps | body) |-> s -> tidyDef? n r ps body -> {
+    Up(s2 | b2) |-> (s2 | (n | r | ps | b2) -> Decl.DDef) -> inU ;
+    Down(m) |-> m -> inD
+  } ;
+  DRecGroup(ms) |-> s -> groupDecl? ms -> withDecl d ;
+  else |-> (s | d) -> inU
+};
+
+(* 上から順に。acc は、ここまでの宣言を逆の順で *)
+rec decls? : (Decl Span)* => (Decl Span)* => Seen => u'(Seen | (Decl Span)*) +| d'SyntaxErr;
+rec decls? ds acc := _ -> s |-> ds -> (:)? -> {
+  Up(d | rest) |-> d -> tidyDecl? s -> { Up(s2 | d2) |-> s2 -> decls? rest ((d2 | acc) -> (:)) ; Down(m) |-> m -> inD } ;
+  Down |-> (s | acc -> reverse) -> inU
 };
 
 (* シグネチャだけあって定義のない名前 *)
@@ -285,13 +414,13 @@ missingOf? := _ -> (:)? -> {
   Down |-> () -> inD
 };
 
-(* そろえる: 宣言の並び(std と preludeSrc を前に並べたもの)を確かめて、そのまま返す *)
+(* そろえる: 宣言の並び(std と preludeSrc を前に並べたもの)を確かめて、呼び出しの終わりの ? を見分けた並びを返す *)
 tidy? : (Decl Span)* => u'(Decl Span)* +| d'SyntaxErr;
 tidy? := _ -> ds |-> (ds -> sigNames -> drop (oneOf? (ds -> defNames))) ++ <"eachLane"> -> prims |->
-  (<> | prims | <> | <> | <> | <>) -> Seen.Seen -> decls? ds -> {
-    Up(s) |-> s -> seenGroups -> missingOf? -> {
+  (<> | prims | <> | <> | <> | <>) -> Seen.Seen -> decls? ds <> -> {
+    Up(s | ds2) |-> s -> seenGroups -> missingOf? -> {
       Up(miss) |-> miss -> join "、" -> m |-> f"{m} の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)" -> oops 0 ;
-      Down |-> ds -> inU
+      Down |-> ds2 -> inU
     } ;
     Down(m) |-> m -> inD
   };

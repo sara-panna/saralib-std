@@ -249,11 +249,12 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EPipe(l | r) |-> p -> fresh "x" -> x |-> coreLet x (l -> lowerE lx fl (p -> childAt 1)) (r -> stageE lx fl x (p -> childAt 2)) ;
   ETry(l | r) |-> (p -> fresh "t" | p -> fresh "v" | p -> fresh "e") -> (x | v | d) |->
     r -> lowerE lx (() -> Flow.Dry) (p -> childAt 2) -> f |-> coreApp f (v -> coreVar) -> called |->
-    r -> calleeName -> { Up(nm) |-> nm -> endsWithQ? ; Down |-> "" -> inD } -> { Up |-> called ; Down |-> called -> inUp } -> upBody |->
+    r -> flatName? -> { Up |-> called ; Down |-> called -> inUp } -> upBody |->
     coreLet x (l -> lowerE lx fl (p -> childAt 1))
       ((x -> coreVar | <(1 | 1 | v | upBody) -> Arm.Arm, (1 | 2 | d | d -> coreVar -> inDown) -> Arm.Arm> | () -> Fallback.Stop) -> Core.CSwitch) ;
   ERecv(xs | b) |-> missing at ;
-  EBranch(as | fb) |-> missing at
+  EBranch(as | fb) |-> missing at ;
+  EQCall(c) |-> missing at
 };
 
 (* パイプの 1 段。x は手前から流れてきた値、fl はこのパイプの外から流れてくる値 *)
@@ -413,11 +414,13 @@ preludeCore := <
     ("z" -> coreVar))))),
   recDef "fold_right" (coreLam "arms" (coreLam "in" (unconsArm "in" "p"
     (coreApp ((1 | "arms" -> coreVar) -> Core.CProj) (<"h" -> coreVar, coreApp (coreApp ("fold_right" -> coreVar) ("arms" -> coreVar)) ("t" -> coreVar)> -> Core.CTuple))
-    (coreApp ((2 | "arms" -> coreVar) -> Core.CProj) coreUnit))))
+    (coreApp ((2 | "arms" -> coreVar) -> Core.CProj) coreUnit)))),
+  (* try f は f のまま。名前の試みの印だけを付ける(x ->? try (fn [ … ]) は flat) *)
+  <("try" | coreLam "f" ("f" -> coreVar)) -> Def.Def> -> Group.Plain
 >;
 
 preludeNames : Str*;
-preludeNames := <"map", "std'append", "fold_left", "fold_right">;
+preludeNames := <"map", "std'append", "fold_left", "fold_right", "try">;
 
 (* プログラム全体を Core にする。ds は、型の検査に渡したのと同じ宣言の並び(std と preludeSrc が前)、nts はその結果 *)
 lowerProgram : Note* => (Decl Span)* => Group*;
