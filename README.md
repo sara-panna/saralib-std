@@ -10,7 +10,7 @@
 |---|---|
 | `std/` | the standard library (like `racket/base`) |
 | `std/lang/` | types for handling languages |
-| `core/` | Core, the small language sara is lowered to (its definition and checker), and the sara front end written in sara: reading (`core.lex`, `core.parse`) and the type check (`core.typing`) |
+| `core/` | Core, the small language sara is lowered to (its definition and checker), and the sara front end written in sara: reading (`core.lex`, `core.parse`), name checks (`core.tidy`) and the type check (`core.typing`) |
 | `eval/` | the evaluator for Core |
 
 ## Use
