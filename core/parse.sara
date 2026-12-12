@@ -7,7 +7,14 @@
    - 比較の < とリストの始まりの < は、字句の次の字句が空白をはさむか(Spaced / Tight)で見分ける。
    - 色.Red は、色が和の名前かを調べずに、型を書いた構成子として読む(x.value の欄の取り出しは、まだ読まない)。
    - 分岐 { 名前 … } とガード { (条件)? … } は、{ の次が名前か(else -> はガード)で見分ける。
-   - シグネチャと type の右辺を、型の書き方の木(TypeExpr)として読む。cotta は名前の並びだけを見る。 *)
+   - シグネチャと type の右辺を、型の書き方の木(TypeExpr)として読む。cotta は名前の並びだけを見る。
+
+   TODO(未実装): 束の成分を名前で扱う書き方。
+   - 取り出し `_.name`(language-spec の「成分の取り出し」にある)。いまは位置 `_.1` だけを読む。
+   - 差し替え `( ... | name: 式 )`(2026-12-12 にひなたと決めた形。ラベル付きの束と、名前のついた束だけで使える)。
+     `...` は「ほかの成分はそのまま」。紙では `…` と書き、画面では `...` と打つ。式の中の `_` は差し替える前の束。
+     例: `addCtors xs := _ -> ( ... | ctors: xs ++ _.ctors );`(core.tidy の addCtors。いまは 6 つの成分を全部開いて並べ直している)。
+     読むときは、`(` の次が `...` なら差し替えの束として読み、残りの成分は `名前: 式` だけにする(位置だけの成分はエラー)。 *)
 
 use core.lex;
 use core.syntax;
@@ -44,26 +51,26 @@ advance := _ -> (e | ts) |-> ts -> (:)? -> { Up(t | r) |-> (t -> spanOf -> (a | 
 
 (* 字句の見分け。どれも字句を運ぶ *)
 sym? : Str => Tok => u'Tok +| d'Tok;
-sym? s := _ -> t |-> t -> { SymTok(x) |-> x -> same? s -> carrying t ; else |-> t -> inD };
+sym? s := _ -> t |-> t -> { SymTok(x) |-> x -> same? s -> answerWith t ; else |-> t -> inD };
 
 nameIs? : Str => Tok => u'Tok +| d'Tok;
-nameIs? s := _ -> t |-> t -> { NameTok(x) |-> x -> same? s -> carrying t ; else |-> t -> inD };
+nameIs? s := _ -> t |-> t -> { NameTok(x) |-> x -> same? s -> answerWith t ; else |-> t -> inD };
 
 aName? : Tok => u'Tok +| d'Tok;
 aName? := _ -> t |-> t -> { NameTok(x) |-> t -> inU ; else |-> t -> inD };
 
 (* 先読み: k 番目(0 始まり)の字句を見る。どれも st を運ぶ *)
 symAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
-symAt? k s := _ -> st |-> st -> peekAt k -> sym? s -> carrying st;
+symAt? k s := _ -> st |-> st -> peekAt k -> sym? s -> answerWith st;
 
 nameAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
-nameAt? k s := _ -> st |-> st -> peekAt k -> nameIs? s -> carrying st;
+nameAt? k s := _ -> st |-> st -> peekAt k -> nameIs? s -> answerWith st;
 
 notNameAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
 notNameAt? k s := _ -> nameAt? k s -> flip;
 
 aNameAt? : Int => Cursor => u'Cursor +| d'Cursor;
-aNameAt? k := _ -> st |-> st -> peekAt k -> aName? -> carrying st;
+aNameAt? k := _ -> st |-> st -> peekAt k -> aName? -> answerWith st;
 
 holeAt? : Int => Cursor => u'Cursor +| d'Cursor;
 holeAt? k := _ -> st |-> st -> peekAt k -> { HoleTok(i) |-> st -> inU ; else |-> st -> inD };
@@ -150,7 +157,7 @@ outList := _ -> (l | ks) |-> (() -> Nest.OutList | ks);
 
 (* u'X と d'X(印の後ろに名前があるもの) *)
 lanePrefix? : Str => u'Str +| d'Str;
-lanePrefix? := _ -> n |-> n -> splitLane? -> { Up(m | r) |-> r -> same? "" -> flip -> carrying n ; Down |-> n -> inD };
+lanePrefix? := _ -> n |-> n -> splitLane? -> { Up(m | r) |-> r -> same? "" -> flip -> answerWith n ; Down |-> n -> inD };
 
 (* k 番目から「名前 | 名前 … )」が続き、その後に |-> がある *)
 recvNames? : Int => Cursor => u'Cursor +| d'Cursor;
@@ -175,7 +182,7 @@ twoWay? := _ -> all? <symAt? 0 "{", aNameAt? 1, any? <notNameAt? 1 "else", symAt
 (* 関数の引数になれる式の始まり *)
 startsAtom? : Cursor => u'Cursor +| d'Cursor;
 startsAtom? := _ -> st |-> st -> peek -> {
-  NameTok(x) |-> x -> oneOf? <"mod", "and", "rec"> -> flip -> carrying st ;
+  NameTok(x) |-> x -> oneOf? <"mod", "and", "rec"> -> flip -> answerWith st ;
   NumTok(n) |-> st -> inU ;
   StrTok(s) |-> st -> inU ;
   CharTok(c) |-> st -> inU ;

@@ -3,7 +3,7 @@
    仕様(sara-lang の types-and-stdlib.md)に名前と形があるもの:
      Opt、Res、Index、keep、drop、partition、oneOf?、any?、all?、at?
    仕様にないもの(Core の正本と sara2core が使うので足した。名前は案):
-     length、reverse、find?、noneOf?、each?、same?、flip、carrying、lookup?、zip、splitAt、only?、pair?
+     length、reverse、find?、noneOf?、throughAll?、same?、flip、answerWith、lookup?、zip、splitAt、only?、pair?
 
    map、fold_left、fold_right は、いまは cotta の prelude.sara にある(どこにも書かずに使える)。
    ++ は仕様にあり、cotta では prelude の std'append を呼ぶ(core の中でも、リストをつなぐのはこれを使う)。
@@ -74,11 +74,13 @@ rec any? ps := _ -> x |-> ps -> (:)? -> {
   Down |-> x -> inD
 };
 
-(* 全部が合えば、上の中身を並べて上。1 つでも合わなければ、最初の下の中身 *)
-each? : (A => u'B +| d'C) => A* => u'B* +| d'C;
-rec each? p := _ -> (:)? -> {
+(* 全部を p に通す。全部が通れば、上の中身を並べて上。1 つでも通らなければ、最初の下の中身。
+   xs -> throughAll? p は「xs を全部 p に通して」と読む(前の名前は each?。「ひとつずつ」に聞こえて、
+   「全部そろえば」が見えなかったので変えた。all? はセンサーの列を 1 つの値にかけるほうで、向きが逆) *)
+throughAll? : (A => u'B +| d'C) => A* => u'B* +| d'C;
+rec throughAll? p := _ -> (:)? -> {
   Up(h | t) |-> h -> p -> {
-    Up(b) |-> t -> each? p -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
+    Up(b) |-> t -> throughAll? p -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
     Down(c) |-> c -> inD
   } ;
   Down |-> <> -> inU
@@ -92,9 +94,11 @@ same? x := _ -> (_ = x)?;
 flip : u'A +| d'B => u'B +| d'A;
 flip := _ -> { Up(a) |-> a -> inD ; Down(b) |-> b -> inU };
 
-(* 上か下かだけを残し、運ぶ中身を x にかえる *)
-carrying : B => u'A +| d'C => u'B +| d'B;
-carrying x := _ -> { Up |-> x -> inU ; Down |-> x -> inD };
+(* 上か下かだけを残し、運ぶ中身を x にかえる。
+   t -> sym? s -> answerWith st は「t が s か聞いて、st で答える」と読む
+   (前の名前は carrying。「運ぶ」に「中身をかえる」の意味がなかったので変えた) *)
+answerWith : B => u'A +| d'C => u'B +| d'B;
+answerWith x := _ -> { Up |-> x -> inU ; Down |-> x -> inD };
 
 (* ---- 位置 ---- *)
 
@@ -104,7 +108,7 @@ type Index := FromStart Int +| FromEnd Int +| Invalid;
 
 indexOf : Int => Index;
 indexOf := _ -> i |-> {
-  (0 < i)? -> i - 1 -> Index.FromStart ;
+  (i > 0)? -> i - 1 -> Index.FromStart ;
   (i < 0)? -> 0 - i - 1 -> Index.FromEnd ;
   else -> () -> Index.Invalid
 };

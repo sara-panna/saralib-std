@@ -13,9 +13,9 @@ type Bind := Bind (Int* | Ty);
 
 (* 型の検査が決めたこと。core/typing.sara が当てはめの表と一緒に持ち歩いて残し、Core への展開(core/lower.sara)が読む。
    仕様の TypedAnn の resolved にあたる。場所は、式の区間の始まり(ソースのバイトの位置) *)
-type Note := CtorAt (Int | Int | Int)        (* 構成子を書いた場所、和の番号、タグ *)
-           +| ArmAt (Int | (Int | Int)*)     (* 枝の本体の場所と、パターンでたどった構成子(和の番号とタグ)の並び *)
-           +| LanesAt (Int | Int);           (* eachLane の段の場所と、束の成分の数 *)
+type Note := CtorAt ( at: Int | sum: Int | tag: Int )            (* 構成子を書いた場所、和の番号、タグ *)
+           +| ArmAt ( at: Int | path: ( sum: Int | tag: Int )* )  (* 枝の本体の場所と、パターンでたどった構成子の並び *)
+           +| LanesAt ( at: Int | lanes: Int );                  (* eachLane の段の場所と、束の成分の数 *)
 
 (* 当てはめの表と、決めたこと *)
 type Subst := Subst (Bind* | Note*);
@@ -34,7 +34,7 @@ type Failure := Failure (Str | Problem);
 
 (* 構成子の表: 和の番号、タグ、和の名前、構成子の名前、型(中身 => 和。型変数は TGen) *)
 type Scheme := Has Ty +| Lacks;
-type Ctor := Ctor (Int | Int | Str | Str | Scheme);
+type Ctor := Ctor ( sum: Int | tag: Int | sumName: Str | name: Str | scheme: Scheme );
 
 (* ---- 小さい部品 ---- *)
 
@@ -110,7 +110,7 @@ kidsOf := _ -> {
 occurs? : Subst => Int* => Ty => u'Ty +| d'Ty;
 rec occurs? st n := _ -> t |-> t -> follow st -> p |-> p -> {
   TVar(m) |-> { (m = n)? -> t -> inU ; else -> t -> inD } ;
-  else |-> p -> kidsOf -> find? (occurs? st n) -> carrying t
+  else |-> p -> kidsOf -> find? (occurs? st n) -> answerWith t
 };
 
 (* 下のレーンの並びの中から、名前が n の型を探す *)
@@ -165,10 +165,10 @@ unifyCon? a b := _ -> st |-> a -> (n | xs) |-> b -> (m | ys) |-> {
     else -> {
       ((ys -> count) = 0)? -> st -> inU ;
       else -> { ((xs -> count) = (ys -> count))? -> st -> unifyAll? xs ys ;
-                else -> <n, m> -> each? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD } }
+                else -> <n, m> -> throughAll? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD } }
     }
   } ;
-  else -> <n, m> -> each? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD }
+  else -> <n, m> -> throughAll? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD }
 };
 unifyAll? xs ys := _ -> st |-> xs -> (:)? -> {
   Up(x | xr) |-> ys -> (:)? -> {
@@ -199,18 +199,18 @@ sameKey? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -
   TVar(n) |-> y -> { TVar(m) |-> b -> inU ; else |-> b -> inD } ;
   TGen(n) |-> y -> { TGen(m) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
   TCon(n | xs) |-> y -> {
-    TCon(m | ys) |-> { (n = m)? -> ys -> sameKeys? st xs -> carrying b ; else -> b -> inD } ;
+    TCon(m | ys) |-> { (n = m)? -> ys -> sameKeys? st xs -> answerWith b ; else -> b -> inD } ;
     else |-> b -> inD
   } ;
-  TList(p) |-> y -> { TList(q) |-> q -> sameKey? st p -> carrying b ; else |-> b -> inD } ;
-  TFun(p | q) |-> y -> { TFun(r | s) |-> <r, s> -> sameKeys? st <p, q> -> carrying b ; else |-> b -> inD } ;
-  TSum(p | q) |-> y -> { TSum(r | s) |-> <r, s> -> sameKeys? st <p, q> -> carrying b ; else |-> b -> inD } ;
-  TTup(xs) |-> y -> { TTup(ys) |-> ys -> sameKeys? st xs -> carrying b ; else |-> b -> inD } ;
-  TLane(xs) |-> y -> { TLane(ys) |-> ys -> sameKeys? st xs -> carrying b ; else |-> b -> inD }
+  TList(p) |-> y -> { TList(q) |-> q -> sameKey? st p -> answerWith b ; else |-> b -> inD } ;
+  TFun(p | q) |-> y -> { TFun(r | s) |-> <r, s> -> sameKeys? st <p, q> -> answerWith b ; else |-> b -> inD } ;
+  TSum(p | q) |-> y -> { TSum(r | s) |-> <r, s> -> sameKeys? st <p, q> -> answerWith b ; else |-> b -> inD } ;
+  TTup(xs) |-> y -> { TTup(ys) |-> ys -> sameKeys? st xs -> answerWith b ; else |-> b -> inD } ;
+  TLane(xs) |-> y -> { TLane(ys) |-> ys -> sameKeys? st xs -> answerWith b ; else |-> b -> inD }
 };
 (* 同じ長さで、前から 1 つずつ同じなら上 *)
 sameKeys? st xs := _ -> ys |-> {
-  ((xs -> count) = (ys -> count))? -> ys -> zip xs -> each? (pairSame? st) -> carrying ys ;
+  ((xs -> count) = (ys -> count))? -> ys -> zip xs -> throughAll? (pairSame? st) -> answerWith ys ;
   else -> ys -> inD
 };
 pairSame? st := _ -> (y | x) |-> y -> sameKey? st x;
@@ -258,7 +258,7 @@ mkLane st := _ -> flatLanes st -> dedup st -> sortLane st -> l |-> l -> (:)? -> 
 headSame? : Subst => Ty => Ty => u'Ty +| d'Ty;
 headSame? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -> {
   TCon(n | xs) |-> y -> { TCon(m | ys) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
-  else |-> y -> sameKey? st x -> carrying b
+  else |-> y -> sameKey? st x -> answerWith b
 };
 laneFitsEach? : Ty* => Ty* => Subst => u'Subst +| d'Problem;
 rec laneFitsEach? ws gs := _ -> st |-> gs -> (:)? -> {
@@ -339,7 +339,7 @@ joinSums? ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
 (* 枝の型 ts を 1 つにまとめて、r にする。up と down は、2 レールのときに使う型変数 *)
 join? : Ty* => Ty => Ty => Ty => Subst => u'Subst +| d'Problem;
 join? ts r up down := _ -> st |-> ts -> drop (unbound? st) -> known |-> known -> (:)? -> {
-  Up(k | ks) |-> known -> each? (twoRail? st) -> {
+  Up(k | ks) |-> known -> throughAll? (twoRail? st) -> {
     Up |-> st -> gatherSums? up <> known ->? joinSums? ts r up down ;
     Down |-> st -> unifyEach? k ts ->? unifyOr? r k
   } ;

@@ -11,8 +11,14 @@ use core.ty;
 
 type SyntaxErr := SyntaxErr (Str | Int);
 
-(* ここまでに定義した名前 | Core の関数 | 構成子 | 構成子の別名 | 型の名前 | まだそろっていない組(仲間 | 定義した仲間) *)
-type Seen := Seen ( Str* | Str* | Str* | Str* | Str* | (Str* | Str*)* );
+(* ここまでに見た名前。ラベルは読むためのもので、取り出すときはまだ位置で受ける(下の TODO) *)
+type Seen := Seen ( scope: Str*                                (* ここまでに定義した名前 *)
+                  | prims: Str*                                (* Core の関数 *)
+                  | ctors: Str*                                (* 構成子 *)
+                  | nicks: Str*                                (* 構成子の別名 *)
+                  | sums: Str*                                 (* 型の名前 *)
+                  | groups: ( members: Str* | defined: Str* )* (* まだそろっていない組: 仲間と、定義した仲間 *)
+                  );
 
 oops : Int => Str => u'A +| d'SyntaxErr;
 oops at := _ -> m |-> (m | at) -> SyntaxErr.SyntaxErr -> inD;
@@ -33,9 +39,9 @@ seenSums := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> ts };
 seenGroups : Seen => (Str* | Str*)*;
 seenGroups := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> gs };
 
-(* TODO: 下の defined から addSum までは、Seen の 7 つの成分のうち 1 つだけを変えるために、毎回 7 つ全部を
+(* TODO: 下の defined から addSum までは、Seen の 6 つの成分のうち 1 つだけを変えるために、毎回 6 つ全部を
    ばらして組み直している(上の seenCtors などの取り出しも同じ)。1 つの成分だけを取り出す・差し替えるための
-   シンタックスシュガーを考える。仕様(sara-lang)で決めてから、字句と構文に足す *)
+   書き方は `( ... | 名前: 式 )` に決まった(2026-12-12)。core.parse の TODO で読めるようになったら、ここを書きかえる *)
 defined : Str* => Seen => Seen;
 defined xs := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (xs ++ sc | pr | cs | ns | ts | gs) -> Seen.Seen };
 withGroups : (Str* | Str*)* => Seen => Seen;
@@ -49,14 +55,14 @@ addSum x := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> (sc | pr | cs | ns | x 
 
 (* 組は、最初の仲間の名前で見分ける。a の最初の仲間が b にいれば上(b を運ぶ) *)
 sameGroup? : Str* => Str* => u'Str* +| d'Str*;
-sameGroup? a := _ -> b |-> a -> (:)? -> { Up(h | t) |-> h -> oneOf? b -> carrying b ; Down |-> b -> inD };
+sameGroup? a := _ -> b |-> a -> (:)? -> { Up(h | t) |-> h -> oneOf? b -> answerWith b ; Down |-> b -> inD };
 
 (* 構成子の名前か、その別名 *)
 ctorish? : Seen => Str => u'Str +| d'Str;
 ctorish? s := _ -> any? <oneOf? (s -> seenCtors), oneOf? (s -> seenNicks)>;
 
 startsStd? : Str => u'Str +| d'Str;
-startsStd? := _ -> x |-> (x | (0 | 4)) -> sliceSpan? -> { Up(p) |-> p -> same? "std'" -> carrying x ; Down |-> x -> inD };
+startsStd? := _ -> x |-> (x | (0 | 4)) -> sliceSpan? -> { Up(p) |-> p -> same? "std'" -> answerWith x ; Down |-> x -> inD };
 
 (* 定義、引数、受ける名前に使える名前か *)
 nameOk? : Seen => Int => Str => u'() +| d'SyntaxErr;
@@ -76,11 +82,11 @@ rec namesOk? s at := _ -> (:)? -> {
 
 (* 名前 n が入っている組なら上 *)
 hasMember? : Str => (Str* | Str*) => u'(Str* | Str*) +| d'(Str* | Str*);
-hasMember? n := _ -> g |-> g -> (ms | got) |-> n -> oneOf? ms -> carrying g;
+hasMember? n := _ -> g |-> g -> (ms | got) |-> n -> oneOf? ms -> answerWith g;
 
 (* まだそろっていない組の仲間か(組の全員を定義するまで、組の外からは使えない) *)
 waiting? : Seen => Str => u'Str +| d'Str;
-waiting? s := _ -> x |-> s -> seenGroups -> find? (hasMember? x) -> carrying x;
+waiting? s := _ -> x |-> s -> seenGroups -> find? (hasMember? x) -> answerWith x;
 
 (* 名前を使えるか *)
 useOk? : Seen => Str* => Int => Str => u'() +| d'SyntaxErr;
@@ -101,7 +107,7 @@ notMine? s ls := _ -> mine? s ls -> flip;
 (* uncons ( fn [ … ] | fn [ … ] ) の形の段なら上(uncons などを定義していなければ)。f を運ぶ *)
 askCall? : Seen => Str* => Expr Span => Expr Span => u'(Expr Span) +| d'(Expr Span);
 askCall? s ls a := _ -> f |-> f -> (sp | n) |-> n -> {
-  EVar(x) |-> x -> all? <askPrim?, notMine? s ls> -> { Up |-> a -> twoBoxes? -> carrying f ; Down |-> f -> inD } ;
+  EVar(x) |-> x -> all? <askPrim?, notMine? s ls> -> { Up |-> a -> twoBoxes? -> answerWith f ; Down |-> f -> inD } ;
   else |-> f -> inD
 };
 
@@ -194,7 +200,7 @@ tidyType? n body := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
 
 (* 仲間 ms の組なら上 *)
 groupIs? : Str* => (Str* | Str*) => u'(Str* | Str*) +| d'(Str* | Str*);
-groupIs? ms := _ -> g |-> g -> (a | b) |-> a -> sameGroup? ms -> carrying g;
+groupIs? ms := _ -> g |-> g -> (a | b) |-> a -> sameGroup? ms -> answerWith g;
 
 replaceGroup : (Str* | Str*) => (Str* | Str*) => (Str* | Str*) => (Str* | Str*);
 replaceGroup old new := _ -> g |-> old -> (mo | go) |-> g -> groupIs? mo -> { Up |-> new ; Down |-> g };
@@ -203,7 +209,7 @@ replaceGroup old new := _ -> g |-> old -> (mo | go) |-> g -> groupIs? mo -> { Up
 gotMember : Str => (Str* | Str*) => Seen => Seen;
 gotMember n g := _ -> s |-> g -> (ms | got) |-> (ms | n -> consTo got) -> g2 |->
   s -> seenGroups -> map (replaceGroup g g2) -> gs2 |-> s -> withGroups gs2 -> s2 |->
-  ms -> each? (oneOf? (n -> consTo got)) -> {
+  ms -> throughAll? (oneOf? (n -> consTo got)) -> {
     Up |-> s2 -> withGroups (gs2 -> drop (groupIs? ms)) -> defined ms ;
     Down |-> s2
   };

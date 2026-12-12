@@ -63,7 +63,7 @@ armIs? s t := _ -> a |-> a -> { Arm(s2 | t2 | x | body) |-> { ((s | t) = (s2 | t
 
 (* 和 s のタグ t を受ける枝があれば上(t を運ぶ) *)
 hasArm? : Arm* => Int => Int => u'Int +| d'Int;
-hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> carrying t;
+hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> answerWith t;
 
 gapOfSum : Arm* => Str => Ctor* => Uncovered;
 rec gapOfSum arms name := _ -> (:)? -> {
@@ -98,7 +98,7 @@ missingArms cs arms st := _ -> follow st -> {
 hasFun? : Subst => Ty => u'Ty +| d'Ty;
 rec hasFun? st := _ -> t |-> t -> follow st -> p |-> p -> {
   TFun(a | b) |-> t -> inU ;
-  else |-> p -> kidsOf -> find? (hasFun? st) -> carrying t
+  else |-> p -> kidsOf -> find? (hasFun? st) -> answerWith t
 };
 
 sumIs? : Int => Arm => u'Arm +| d'Arm;
@@ -107,7 +107,7 @@ sumIs? s := _ -> a |-> a -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> a -> inU
 (* 枝の和の番号が 1 つだけなら上 *)
 oneSum? : Arm* => u'Arm* +| d'Arm*;
 oneSum? := _ -> as |-> as -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> each? (sumIs? s) -> carrying as } ;
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> throughAll? (sumIs? s) -> answerWith as } ;
   Down |-> as -> inD
 };
 
@@ -133,16 +133,16 @@ unaryOf := _ -> {
 type Coverage := NeedAll +| HasFallback;
 
 (* 確かめること。解くときに、並んだ順に見る *)
-type Item := Same (Ty | Ty)                      (* 同じ型 *)
-           +| Fits (Ty | Ty)                     (* 受ける側の型に、式の型が入る *)
-           +| Fail Problem                       (* 集めるときに見つかったこと *)
-           +| Pick (Int | Ty | Ty)               (* 束の i 番目: 番号、束の型、結果の型 *)
-           +| Unpack (Int | Ty | Ty*)            (* 束を開く: 名前の数、束の型、成分の型 *)
-           +| Call (Ty | Ty | Ty)                (* 呼ぶ: 関数の型、引数の型、結果の型 *)
-           +| Compare (Test | Ty | Ty)           (* 比べる: テスト、左の型、右の型 *)
-           +| Shape (Ty | Ty* | Ty* | Arm* | Coverage)
-                                                 (* 分ける: 分ける値の型、枝の和の型、枝の構成子の和の並び、枝、全部受ける必要があるか *)
-           +| Join (Ty* | Ty | Ty | Ty);         (* まとめる: 枝の型、結果、上、下 *)
+type Item := Same ( left: Ty | right: Ty )                         (* 同じ型 *)
+           +| Fits ( want: Ty | got: Ty )                          (* 受ける側の型に、式の型が入る *)
+           +| Fail Problem                                         (* 集めるときに見つかったこと *)
+           +| Pick ( index: Int | tuple: Ty | result: Ty )         (* 束の i 番目 *)
+           +| Unpack ( count: Int | tuple: Ty | parts: Ty* )       (* 束を開く: 名前の数、束の型、成分の型 *)
+           +| Call ( func: Ty | arg: Ty | result: Ty )             (* 呼ぶ *)
+           +| Compare ( test: Test | left: Ty | right: Ty )        (* 比べる *)
+           +| Shape ( subject: Ty | sums: Ty* | armSums: Ty* | arms: Arm* | coverage: Coverage )
+                                                                   (* 分ける: 分ける値の型、枝の和の型、枝の構成子の和の並び、枝、全部受ける必要があるか *)
+           +| Join ( arms: Ty* | result: Ty | up: Ty | down: Ty ); (* まとめる: 枝の型、結果、上、下 *)
 
 (* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表、
    それまでの定義で決まった当てはめ(集めるときに、型の形を見るために使う。書き換えない) *)
@@ -359,7 +359,7 @@ fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
 alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
 rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
-  Up(res | rest) |-> <ts, res> -> each? (twoRail? st) -> {
+  Up(res | rest) |-> <ts, res> -> throughAll? (twoRail? st) -> {
     Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
     Down |-> st -> alignSums? ts rest
   } ;

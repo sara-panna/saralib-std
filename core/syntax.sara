@@ -82,7 +82,7 @@ fnBox? := _ -> e |-> e -> (sp | n) |-> n -> { EFnBox(b) |-> e -> inU ; else |-> 
 (* fn [ ] がちょうど 2 つ並んだ組なら上 *)
 twoBoxes? : Expr Span => u'(Expr Span) +| d'(Expr Span);
 twoBoxes? := _ -> e |-> e -> (sp | n) |-> n -> {
-  ETuple(xs) |-> xs -> pair? -> { Up(a | b) |-> <a, b> -> each? fnBox? -> carrying e ; Down |-> e -> inD } ;
+  ETuple(xs) |-> xs -> pair? -> { Up(a | b) |-> <a, b> -> throughAll? fnBox? -> answerWith e ; Down |-> e -> inD } ;
   else |-> e -> inD
 };
 

@@ -9,7 +9,7 @@ type Core := CVar Str +| CLet (Str | Core | Core) +| CApp (Core | Core)
            +| CInt Int +| CStr Str +| CChar Int +| CPrim (Prim | Core*) +| CGuard (GArm* | Core);
 
 (* Switch の枝: 和の番号、タグ、中身を受ける名前、本体 *)
-type Arm := Arm (Int | Int | Str | Core);
+type Arm := Arm ( sum: Int | tag: Int | bind: Str | body: Core );
 
 (* Switch の else。ないときは、合う枝がなければ止まる *)
 type Fallback := Stop +| Fall (Str | Core);
@@ -22,7 +22,7 @@ type Prim := Add +| Sub +| Mul +| Div +| Mod +| Cons +| Concat +| CodePoint +| L
 (* UnconsScalar は Str の先頭の 1 字(Char)と残り、SliceSpan は (Str | (start | end)) のバイトの区間を切り出す、
    FromCodePoint は番号の Char(サロゲートと範囲の外は成り立たない) *)
 type Test := Eq +| Lt +| Uncons +| UnconsScalar +| SliceSpan +| FromCodePoint;
-type GArm := GArm (Test | Core* | Str | Core);
+type GArm := GArm ( test: Test | args: Core* | bind: Str | body: Core );
 
 (* プログラムは、定義の組の列。Rec の組の定義は、たがいに(自分も)名前で呼べる *)
 type Def := Def (Str | Core);

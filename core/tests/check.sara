@@ -6,8 +6,8 @@ use core.check;
 
 con : Str => Ty;
 con n := (n | <>) -> Ty.TCon;
-fun : Ty => Ty => Ty;
-fun a b := (a | b) -> Ty.TFun;
+fun : (Ty | Ty) => Ty;
+fun := _ -> Ty.TFun;
 cvar : Str => Core;
 cvar x := x -> Core.CVar;
 cint : Int => Core;
@@ -15,18 +15,19 @@ cint n := n -> Core.CInt;
 cstr : Str => Core;
 cstr s := s -> Core.CStr;
 clam : Str => Core => Core;
-clam x b := (x | b) -> Core.CLam;
-cadd : Core => Core => Core;
-cadd a b := (() -> Prim.Add | <a, b>) -> Core.CPrim;
-capp : Core => Core => Core;
-capp f a := (f | a) -> Core.CApp;
+clam x := _ -> b |-> (x | b) -> Core.CLam;
+cadd : (Core | Core) => Core;
+cadd := _ -> (a | b) |-> (() -> Prim.Add | <a, b>) -> Core.CPrim;
+capp : (Core | Core) => Core;
+capp := _ -> Core.CApp;
 def : Str => Core => Group;
-def x c := <(x | c) -> Def.Def> -> Group.Plain;
+def x := _ -> c |-> <(x | c) -> Def.Def> -> Group.Plain;
 
-inc := clam "n" (cadd (cvar "n") (cint 1));
-incSig := ("inc" | fun (con "Int") (con "Int"));
+(* n と 1 を足して、n を受ける関数にする *)
+inc := ("n" -> cvar | 1 -> cint) -> cadd -> clam "n";
+incSig := ("inc" | ("Int" -> con | "Int" -> con) -> fun);
 
-main := ( <def "inc" inc, def "main" (capp (cvar "inc") (cint 2))> -> checkProgram? <> <incSig>
-        | <def "inc" inc, def "main" (capp (cvar "inc") (cstr "a"))> -> checkProgram? <> <incSig>
-        | <def "inc" inc> -> checkProgram? <> <>
-        | <def "main" (capp (cvar "nothing") (cint 1))> -> checkProgram? <> <> );
+main := ( <inc -> def "inc", ("inc" -> cvar | 2 -> cint) -> capp -> def "main"> -> checkProgram? <> <incSig>
+        | <inc -> def "inc", ("inc" -> cvar | "a" -> cstr) -> capp -> def "main"> -> checkProgram? <> <incSig>
+        | <inc -> def "inc"> -> checkProgram? <> <>
+        | <("nothing" -> cvar | 1 -> cint) -> capp -> def "main"> -> checkProgram? <> <> );

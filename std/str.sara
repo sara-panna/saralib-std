@@ -14,7 +14,7 @@ rec scalars := _ -> unconsScalar? -> { Up(c | rest) |-> (c | rest -> scalars) ->
 charIn? : Char => Char => Char => u'Char +| d'Char;
 charIn? lo hi := _ -> c |-> (c | lo | hi) -> eachLane codePoint -> (x | l | h) |-> {
   (x < l)? -> c -> 下 ;
-  (h < x)? -> c -> 下 ;
+  (x > h)? -> c -> 下 ;
   else -> c -> 上
 };
 
