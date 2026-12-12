@@ -29,9 +29,14 @@ type Alias := Alias (Str | Str* | TypeExpr);
 (* 構成子の別名(inU := 二択.Up など): 名前、和の番号、タグ *)
 type Nick := Nick (Str | Int | Int);
 
-(* 見える名前: 局所の名前(流れてくる値は "_")、定義の名前、構成子の表、構成子の別名、型の別名 *)
-(* 局所の名前、大域の名前、構成子、構成子の別名、型の別名、[ ] を書いた定義の設定の数 *)
-type TyEnv := TyEnv ((Str | Ty)* | (Str | Ty)* | Ctor* | Nick* | Alias* | (Str | Int)*);
+(* 見える名前。ラベルは読むためのもので、取り出すときはまだ位置で受ける *)
+type TyEnv := TyEnv ( locals: (Str | Ty)*      (* 局所の名前(流れてくる値は "_") *)
+                    | globals: (Str | Ty)*     (* 定義の名前 *)
+                    | ctors: Ctor*             (* 構成子の表 *)
+                    | nicks: Nick*             (* 構成子の別名 *)
+                    | aliases: Alias*          (* 型の別名 *)
+                    | settings: (Str | Int)*   (* [ ] を書いた定義の、設定の数 *)
+                    );
 
 (* ---- 小さい部品 ---- *)
 

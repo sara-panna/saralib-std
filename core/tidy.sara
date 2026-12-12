@@ -11,8 +11,14 @@ use core.ty;
 
 type SyntaxErr := SyntaxErr (Str | Int);
 
-(* ここまでに定義した名前 | Core の関数 | 構成子 | 構成子の別名 | 型の名前 | まだそろっていない組(仲間 | 定義した仲間) *)
-type Seen := Seen ( Str* | Str* | Str* | Str* | Str* | (Str* | Str*)* );
+(* ここまでに見た名前。ラベルは読むためのもので、取り出すときはまだ位置で受ける(下の TODO) *)
+type Seen := Seen ( scope: Str*                                (* ここまでに定義した名前 *)
+                  | prims: Str*                                (* Core の関数 *)
+                  | ctors: Str*                                (* 構成子 *)
+                  | nicks: Str*                                (* 構成子の別名 *)
+                  | sums: Str*                                 (* 型の名前 *)
+                  | groups: ( members: Str* | defined: Str* )* (* まだそろっていない組: 仲間と、定義した仲間 *)
+                  );
 
 oops : Int => Str => u'A +| d'SyntaxErr;
 oops at := _ -> m |-> (m | at) -> SyntaxErr.SyntaxErr -> inD;
@@ -33,7 +39,7 @@ seenSums := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> ts };
 seenGroups : Seen => (Str* | Str*)*;
 seenGroups := _ -> { Seen(sc | pr | cs | ns | ts | gs) |-> gs };
 
-(* TODO: 下の defined から addSum までは、Seen の 7 つの成分のうち 1 つだけを変えるために、毎回 7 つ全部を
+(* TODO: 下の defined から addSum までは、Seen の 6 つの成分のうち 1 つだけを変えるために、毎回 6 つ全部を
    ばらして組み直している(上の seenCtors などの取り出しも同じ)。1 つの成分だけを取り出す・差し替えるための
    シンタックスシュガーを考える。仕様(sara-lang)で決めてから、字句と構文に足す *)
 defined : Str* => Seen => Seen;

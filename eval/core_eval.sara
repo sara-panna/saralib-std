@@ -30,7 +30,7 @@ type Env := EnvNil +| EnvBind (Str | Value | Env);
 
 (* 評価するところ: 定義の名前(大域)、局所の名前、いまの深さ、深さの上限。
    関数は局所の名前だけを持ち歩き、定義の名前は呼ばれたときに引く(だから Rec の組はたがいに呼べる) *)
-type Scope := Scope (Env | Env | Int | Int);
+type Scope := Scope ( globals: Env | locals: Env | depth: Int | limit: Int );
 
 (* 失敗の理由。cotta の core.ml の Runtime_error の文面と 1 つずつ対応する *)
 type Fault := Unbound Str +| DivByZero +| CompareFunction +| ConsNotList +| BadArgs Str
