@@ -45,32 +45,32 @@ rec partition p := _ -> (:)? -> {
 (* 最初に合ったものの、上の中身。なければ d'() *)
 find? : (A => u'B +| d'C) => A* => u'B +| d'();
 rec find? p := _ -> (:)? -> {
-  Up(h | t) |-> h -> p -> { Up(b) |-> b -> inU ; Down |-> t -> find? p } ;
+  Up(h | t) |-> h -> p -> { Up(b) |-> b -> inU ; Down |-> t -> find p? } ;
   Down |-> () -> inD
 };
 
 (* x が xs の中にあれば上、なければ下。どちらも x を運ぶ *)
 oneOf? : A* => A => u'A +| d'A;
 rec oneOf? xs := _ -> x |-> xs -> (:)? -> {
-  Up(h | t) |-> { (h = x)? -> x -> inU ; else -> x -> oneOf? t } ;
+  Up(h | t) |-> { (h = x)? -> x -> inU ; else -> x -> oneOf t? } ;
   Down |-> x -> inD
 };
 
 (* x が xs のどれでもなければ上 *)
 noneOf? : A* => A => u'A +| d'A;
-noneOf? xs := _ -> x |-> x -> oneOf? xs -> { Up |-> x -> inD ; Down |-> x -> inU };
+noneOf? xs := _ -> x |-> x -> oneOf xs? -> { Up |-> x -> inD ; Down |-> x -> inU };
 
 (* センサーの列を、1 つの値に全部かける。全部が上なら上 *)
 all? : (A => u'A +| d'A)* => A => u'A +| d'A;
 rec all? ps := _ -> x |-> ps -> (:)? -> {
-  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> all? rest ; Down(y) |-> y -> inD } ;
+  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> all rest? ; Down(y) |-> y -> inD } ;
   Down |-> x -> inU
 };
 
 (* どれか 1 つが上なら上 *)
 any? : (A => u'A +| d'A)* => A => u'A +| d'A;
 rec any? ps := _ -> x |-> ps -> (:)? -> {
-  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> inU ; Down(y) |-> y -> any? rest } ;
+  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> inU ; Down(y) |-> y -> any rest? } ;
   Down |-> x -> inD
 };
 
@@ -80,7 +80,7 @@ rec any? ps := _ -> x |-> ps -> (:)? -> {
 throughAll? : (A => u'B +| d'C) => A* => u'B* +| d'C;
 rec throughAll? p := _ -> (:)? -> {
   Up(h | t) |-> h -> p -> {
-    Up(b) |-> t -> throughAll? p -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
+    Up(b) |-> t -> throughAll p? -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
     Down(c) |-> c -> inD
   } ;
   Down |-> <> -> inU
@@ -119,14 +119,14 @@ rec length := _ -> (:)? -> { Up(h | t) |-> (t -> length) + 1 ; Down |-> 0 };
 (* 先頭から数えて k 番目(0 始まり) *)
 atFront? : Int => A* => u'A +| d'();
 rec atFront? k := _ -> (:)? -> {
-  Up(h | t) |-> { (k = 0)? -> h -> inU ; else -> t -> atFront? (k - 1) } ;
+  Up(h | t) |-> { (k = 0)? -> h -> inU ; else -> t -> atFront (k - 1)? } ;
   Down |-> () -> inD
 };
 
 at? : Index => A* => u'A +| d'();
 at? i := _ -> xs |-> i -> {
-  FromStart(k) |-> xs -> atFront? k ;
-  FromEnd(k) |-> xs -> atFront? ((xs -> length) - k - 1) ;
+  FromStart(k) |-> xs -> atFront k? ;
+  FromEnd(k) |-> xs -> atFront ((xs -> length) - k - 1)? ;
   Invalid |-> () -> inD
 };
 
@@ -182,6 +182,6 @@ pair? := _ -> (:)? -> {
 (* キーが k の最初の値 *)
 lookup? : K => (K | V)* => u'V +| d'();
 rec lookup? k := _ -> (:)? -> {
-  Up(p | rest) |-> p -> (k2 | v) |-> { (k2 = k)? -> v -> inU ; else -> rest -> lookup? k } ;
+  Up(p | rest) |-> p -> (k2 | v) |-> { (k2 = k)? -> v -> inU ; else -> rest -> lookup k? } ;
   Down |-> () -> inD
 };

@@ -16,15 +16,15 @@ res : Res Int Str;
 res := "x" -> Res.Err;
 
 main := ( ( <1, 2, 3, 4> -> keep small? | <1, 2, 3, 4> -> drop small? | <1, 2, 3, 4> -> partition small? )
-        | ( 2 -> oneOf? <1, 2> | 7 -> oneOf? <1, 2> )
-        | ( 3 -> all? <odd?, small?> -> { Up(v) |-> v -> inD ; Down(v) |-> v -> inU }
-          | 5 -> all? <odd?, over4?>
-          | 2 -> any? <odd?, over4?>
-          | 9 -> any? <odd?, small?> )
-        | ( <1, 2, 3> -> find? (fn [ x |-> x -> odd? -> { Up |-> x + 1 -> inU ; Down |-> x -> inD } ]) -> { Up(v) |-> v -> inU ; Down |-> () -> inD }
-          | <10, 20, 30> -> at? ((0 - 1) -> indexOf)
-          | <10, 20, 30> -> at? (0 -> indexOf) )
+        | ( 2 -> oneOf <1, 2>? | 7 -> oneOf <1, 2>? )
+        | ( 3 -> all <odd?, small?>? -> { Up(v) |-> v -> inD ; Down(v) |-> v -> inU }
+          | 5 -> all <odd?, over4?>?
+          | 2 -> any <odd?, over4?>?
+          | 9 -> any <odd?, small?>? )
+        | ( <1, 2, 3> -> find (fn [ x |-> x -> odd? -> { Up |-> x + 1 -> inU ; Down |-> x -> inD } ])? -> { Up(v) |-> v -> inU ; Down |-> () -> inD }
+          | <10, 20, 30> -> at ((0 - 1) -> indexOf)?
+          | <10, 20, 30> -> at (0 -> indexOf)? )
         | ( <1, 2, 3> -> length | <> -> length | <1, 2, 3> -> reverse | <1, 2> -> zip <"a", "b", "c"> | <1, 2, 3> -> splitAt 1 )
         | ( <7> -> only? | <7, 8> -> only? | <7, 8> -> pair? | <7> -> pair? )
-        | ( <(1 | "a"), (2 | "b")> -> lookup? 2 | <(1 | "a")> -> lookup? 5 )
+        | ( <(1 | "a"), (2 | "b")> -> lookup 2? | <(1 | "a")> -> lookup 5? )
         | ( opt | res ) );
