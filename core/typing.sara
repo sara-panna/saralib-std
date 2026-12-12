@@ -358,7 +358,7 @@ ctorBy? r want at := _ -> env |-> r -> {
   ByName(x) |-> env -> pickCtor? x want at ;
   ByDot(x) |-> want -> {
     Up(s) |-> env -> pickCtor? x want at ;
-    Down |-> f".{x} は、ここで何の型になるか分からないので使えません。型の名前を付けて 型.{x} と書きます" -> errAt at
+    Down |-> f".{x} は、ここで何の型になるか分からないので使えません。シグネチャに結果の型を書くか、型の名前を付けて 型.{x} と書きます" -> errAt at
   } ;
   ByType(tn | x) |-> env -> qualCtor? tn x at ;
   NotCtor |-> "構成子ではありません" -> errAt at
@@ -770,7 +770,7 @@ infer? env p e := _ -> st |-> e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EUnit |-> (unitTy | st) -> inU ;
   ELit(l) |-> (l -> litTy | st) -> inU ;
   EVar(x) |-> st -> var? env (() -> Want.Free) p at x ;
-  EDotIdent(x) |-> f".{x} は、ここで何の型になるか分からないので使えません。型の名前を付けて 型.{x} と書きます" -> errAt at ;
+  EDotIdent(x) |-> f".{x} は、ここで何の型になるか分からないので使えません。シグネチャに結果の型を書くか、型の名前を付けて 型.{x} と書きます" -> errAt at ;
   EQual(tn | x) |-> env -> qualCtor? tn x at -> { Up(c) |-> (c -> ctorFun 0 p | st -> noteCtor at c) -> inU ; Down(m) |-> m -> inD } ;
   EProj(i | t) |-> st -> infer? env (p -> childAt 1) t -> {
     Up(tt | s2) |-> tt -> follow s2 -> {
