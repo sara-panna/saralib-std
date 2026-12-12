@@ -595,13 +595,16 @@ tyAtom? := _ -> st |-> st -> peek -> {
       Up(st3) |-> (<> -> TypeExpr.TyTuple | st3) -> inU ;
       Down(st3) |-> st3 -> tyItems? <>
     } ;
-    (s = "[")? -> st -> adv -> typeExpr? -> {
-      Up(t | st2) |-> st2 -> expect? "]" -> {
-        Up(st3) |-> t -> {
-          TyFun(a | b) |-> ((a | b) -> TypeExpr.TyData | st3) -> inU ;
-          else |-> st2 -> fail? "[ ] の中には、流れてくるデータ => 結果 を書きます"
+    (s = "[")? -> st -> adv -> tySum? <> -> {
+      Up(a | st2) |-> st2 -> accept? "=>" -> {
+        Up(st3) |-> st3 -> tySum? <> -> {
+          Up(b | st4) |-> st4 -> accept? "=>" -> {
+            Up(st5) |-> st4 -> fail? "[ ] の中の => は 1 つだけです(流れてくるデータが 2 つ以上なら、束にします)" ;
+            Down(st5) |-> st5 -> expect? "]" -> { Up(st6) |-> ((a | b) -> TypeExpr.TyData | st6) -> inU ; Down(m) |-> m -> inD }
+          } ;
+          Down(m) |-> m -> inD
         } ;
-        Down(m) |-> m -> inD
+        Down(st3) |-> st2 -> fail? "[ ] の中には、流れてくるデータ => 結果 を書きます"
       } ;
       Down(m) |-> m -> inD
     } ;

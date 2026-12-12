@@ -1,0 +1,34 @@
+(* 出力: main = <"ok", "Int が要るところに、Str があります", "ok", "Blue の枝がありません", "Red は、位置から型が決まりません。シグネチャの結果の型を書くか、型を明示して 型.Red と書きます", "ok", "Int が要るところに、Str があります", "ok", "ok", "add の [ ] の中の引数は、-> で流します(x -> add …。設定は 1 個)", "ok", "f: 関数にはシグネチャが要ります"> *)
+(* core.typing: 小さいプログラムの型を確かめる(std なし、標準の先頭 preludeSrc だけ) *)
+use core.parse;
+use core.typing;
+
+ks : Str*;
+ks := <"Up", "Down", "Red", "Green", "Blue", "Box">;
+
+tc : Str => Str;
+tc := _ -> src |-> <preludeSrc, src> -> join "\n" -> lex? -> {
+  Up(ts) |-> ts -> parse? ks -> {
+    Up(ds) |-> ds -> typeCheck? -> { Up |-> "ok" ; Down(TypeErr(m | i)) |-> m } ;
+    Down(ParseErr(m | i)) |-> m
+  } ;
+  Down(LexErr(m | i)) |-> m
+};
+
+色 : Str;
+色 := "type 色 := Red +| Green Int +| Blue;\n";
+
+main := <
+  "f : Int => Int;\nf := _ -> x |-> x + 1;\nmain := 3 -> f;",
+  "f : Int => Int;\nf := _ -> x |-> \"a\";\nmain := 3 -> f;",
+  <色, "name : 色 => Str;\nname := _ -> { Red |-> \"赤\" ; Green(n) |-> \"緑\" ; Blue |-> \"青\" };\nmain := 色.Green 3 -> name;"> -> concat,
+  <色, "name : 色 => Str;\nname := _ -> { Red |-> \"赤\" ; Green(n) |-> \"緑\" };\nmain := 1;"> -> concat,
+  <色, "main := () -> Red;"> -> concat,
+  <色, "c : 色;\nc := () -> Red;\nmain := c;"> -> concat,
+  <色, "c : 色;\nc := \"x\" -> Green;\nmain := c;"> -> concat,
+  "half? : Int => u'Int +| d'Str;\nhalf? := _ -> { (_ = 0)? -> \"零\" -> inD ; else -> _ / 2 -> inU };\nq : Int => u'Int +| d'Str;\nq := _ -> half? ->? half?;\nmain := 8 -> q;",
+  "inc : Int => Int;\ninc := _ -> x |-> x + 1;\nmain := (1 | 2) -> eachLane inc;",
+  "add : Int => [Int => Int];\nadd a := _ -> b |-> a + b;\nmain := add 1 2;",
+  "add : Int => [Int => Int];\nadd a := _ -> b |-> a + b;\nmain := 2 -> add 1;",
+  "f := _ -> x |-> x + 1;\nmain := 1;"
+> -> map tc;
