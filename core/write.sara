@@ -16,6 +16,14 @@ escChar := _ -> c |-> c -> codePoint -> k |-> {
   else -> c -> toStr
 };
 
+(* f"…" の文字列の部分: " と \ に加えて、{ と } も 2 つ重ねる *)
+escCharF : Char => Str;
+escCharF := _ -> c |-> c -> codePoint -> k |-> {
+  (k = 123)? -> "{{" ;
+  (k = 125)? -> "}}" ;
+  else -> c -> escChar
+};
+
 escCharLit : Char => Str;
 escCharLit := _ -> c |-> c -> codePoint -> k |-> {
   (k = 39)? -> "\\'" ;
@@ -51,7 +59,8 @@ and wBody : Expr Span => Str
 and wRecv : (Str* | Expr Span) => Str
 and wBranch : ((Pat | Expr Span)* | Opt (Expr Span)) => Str
 and wArm : (Pat | Expr Span) => Str
-and wGuard : (Expr Span | Expr Span) => Str;
+and wGuard : (Expr Span | Expr Span) => Str
+and wPart : Expr Span => Str;
 
 wE := _ -> e |-> e -> nodeOf -> {
   EHole |-> "_" ;
@@ -64,6 +73,7 @@ wE := _ -> e |-> e -> nodeOf -> {
   EApp(f | a) |-> <f -> wE, " ", a -> wE> -> concat -> paren ;
   ETuple(xs) |-> xs -> map wE -> join " | " -> paren ;
   EList(xs) |-> <"<", xs -> map wE -> join ", ", ">"> -> concat ;
+  EInterpol(ps) |-> <"f\"", ps -> map wPart -> concat, "\""> -> concat ;
   EBox(b) |-> <"[ ", b -> wBody, " ]"> -> concat ;
   EFnBox(b) |-> <"fn [ ", b -> wBody, " ]"> -> concat -> paren ;
   ESensorCond(c) |-> <c -> wE -> paren, "?"> -> concat ;
@@ -99,6 +109,12 @@ wArm := _ -> (p | b) |-> <p -> wPat, " |-> ", b -> wE> -> concat;
 wBranch := _ -> (arms | fb) |-> <"{ ", (arms -> map wArm) ++ (fb -> { Present(b) |-> <<"else |-> ", b -> wE> -> concat> ; Absent |-> <> }) -> join " ; ", " }"> -> concat;
 
 wGuard := _ -> (c | b) |-> <c -> wE -> paren, "? -> ", b -> wE, " ; "> -> concat;
+
+(* f"…" の部品: 文字列の部分はそのまま(エスケープして)、ほかは { 式 } *)
+wPart := _ -> e |-> e -> nodeOf -> {
+  ELit(l) |-> l -> { LStr(t) |-> t -> scalars -> map escCharF -> concat ; else |-> <"{", e -> wE, "}"> -> concat } ;
+  else |-> <"{", e -> wE, "}"> -> concat
+};
 
 (* ---- 型 ---- *)
 

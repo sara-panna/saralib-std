@@ -7,12 +7,16 @@
    - → は -> 、↦ は |-> 、「 」は [ ] と同じ記号の字句にする(表記の違いをここで消す)。
    - 名前の字は、ASCII の英字と _、それと U+0080 以上のうち記号の多い区間(U+2000〜U+2BFF、U+3000〜U+303F)を除いたもの。
      Unicode の XID の表はまだ持たないので、近似。
-   - まだ読まないもの: f"…"、core の印(コメントとして読み飛ばす)、% で始まる名前、小数とその演算子(+. など)、
+   - f"…{式}…" は TFOpen、文字列の部分 TFText(エスケープと {{ }} を解いたもの)、埋め込みの { 式の字句 }、TFClose の並びにする。
+     埋め込みの中は普通の字句で、入れ子の f"…" も読める。どこを読んでいるかは仕様の LexMode の積み重ねで持つ
+     (lexical-and-ir.md。何もないときはふつうのコード)。埋め込みの { } は TSym "{" と TSym "}"。
+   - まだ読まないもの: core の印(コメントとして読み飛ばす)、% で始まる名前、小数とその演算子(+. など)、
      幅の接尾辞(42u8)、⊤、丸囲みの英字(ⓐ)。
    - cotta の stage0 の字句(front.ml の lex)と、cotta と saralib-std のテストのプログラム 139 個で同じ字句になることを確かめた
      (2026-12-11。cotta はリストの始まりの < を "<list" という別の記号にするので、そこは < にそろえて比べた)。 *)
 
-type Tok := TName Str +| TNum Int +| TStr Str +| TChar Char +| THole Int +| TSym Str;
+type Tok := TName Str +| TNum Int +| TStr Str +| TChar Char +| THole Int +| TSym Str
+  +| TFOpen +| TFText Str +| TFClose;
 type Gap := Spaced +| Tight;
 type Token := Token (Tok | Span | Gap);
 
@@ -240,6 +244,87 @@ rec comment? := _ -> s |-> s -> startsWith "*)" -> {
   No |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> comment? ; Down |-> "コメントが閉じていません" -> inD }
 };
 
+spaced := () -> Gap.Spaced;
+tight := () -> Gap.Tight;
+
+(* ---- f"…" ---- *)
+
+(* 仕様の LexMode。ModeCode は埋め込みの中で、数はその中で開いている { の数 *)
+type LexMode := ModeCode Int +| ModeFStr;
+type FStop := FEnd +| FCode;
+
+unclosedF := "f\"…\" が閉じていません";
+
+(* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字の後ろ)。ps は読んだ部品(逆順) *)
+fText? : Str* => Str => u'(Str | FStop | Str) +| d'Str;
+rec fText? ps := _ -> s |-> s -> unconsScalar? -> {
+  Down |-> unclosedF -> inD ;
+  Up(c | rest) |-> c -> codePoint -> k |-> {
+    (k = 34)? -> (ps -> reverse -> concat | () -> FStop.FEnd | rest) -> inU ;
+    (k = 92)? -> rest -> escape? -> { Up(t | r) |-> r -> fText? ((t | ps) -> (:)) ; Down(m) |-> m -> inD } ;
+    (k = 123)? -> rest -> startsWith "{" -> {
+      Yes |-> rest -> dropBytes 1 -> fText? (("{" | ps) -> (:)) ;
+      No |-> (ps -> reverse -> concat | () -> FStop.FCode | rest) -> inU
+    } ;
+    (k = 125)? -> rest -> startsWith "}" -> {
+      Yes |-> rest -> dropBytes 1 -> fText? (("}" | ps) -> (:)) ;
+      No |-> "f\"…\" の中で波括弧そのものを書くときは、}} と 2 つ重ねます" -> inD
+    } ;
+    else -> rest -> fText? ((rest -> between s | ps) -> (:))
+  }
+};
+
+type Where := WTop +| WCode Int +| WFStr;
+
+whereOf : LexMode* => Where;
+whereOf := _ -> (:)? -> {
+  Up(m | outer) |-> m -> { ModeCode(d) |-> d -> Where.WCode ; ModeFStr |-> () -> Where.WFStr } ;
+  Down |-> () -> Where.WTop
+};
+
+outerOf : LexMode* => LexMode*;
+outerOf := _ -> (:)? -> { Up(m | outer) |-> outer ; Down |-> <> };
+
+(* 読んだ字句で、積み重ねがどう変わるか *)
+nextModes : LexMode* => Tok => LexMode*;
+nextModes modes := _ -> {
+  TFOpen |-> (() -> LexMode.ModeFStr | modes) -> (:) ;
+  TSym(w) |-> modes -> whereOf -> {
+    WCode(d) |-> {
+      (w = "{")? -> ((d + 1) -> LexMode.ModeCode | modes -> outerOf) -> (:) ;
+      (w = "}")? -> { (d = 0)? -> modes -> outerOf ; else -> ((d - 1) -> LexMode.ModeCode | modes -> outerOf) -> (:) } ;
+      else -> modes
+    } ;
+    else |-> modes
+  } ;
+  else |-> modes
+};
+
+(* 字句 1 つ: 種類、区間の始めと終わり、前の空白 *)
+token : Int => Int => Gap => Tok => Token;
+token a b g := _ -> t |-> (t | (a | b) | g) -> Token.Token;
+
+(* 文字列の部分の中身を、空でなければ TFText にして積む。a と e は中身の区間 *)
+addText : Int => Int => Token* => Str => Token*;
+addText a e acc := _ -> t |-> {
+  (t = "")? -> acc ;
+  else -> ((t -> Tok.TFText -> token a e tight) | acc) -> (:)
+};
+
+(* f"…" の文字列の部分を読んだ後の字句: 中身があれば TFText、止まった字の TFClose か { *)
+fTokens : Str => Str => Token* => (Str | FStop | Str) => Token*;
+fTokens src s acc := _ -> (t | stop | r) |-> r -> offset src -> e |-> t -> addText (s -> offset src) (e - 1) acc -> acc1 |-> stop -> {
+  FEnd |-> (() -> Tok.TFClose -> token (e - 1) e tight | acc1) -> (:) ;
+  FCode |-> ("{" -> Tok.TSym -> token (e - 1) e tight | acc1) -> (:)
+};
+
+(* f"…" の文字列の部分を読んだ後の積み重ね: 閉じたら外へ、{ なら埋め込みへ *)
+fModes : FStop => LexMode* => LexMode*;
+fModes stop := _ -> modes |-> stop -> {
+  FEnd |-> modes -> outerOf ;
+  FCode |-> (0 -> LexMode.ModeCode | modes) -> (:)
+};
+
 (* ---- 本体 ---- *)
 
 type Kind := KSpace +| KComment +| KFStr +| KName +| KNum +| KStr +| KChar +| KHole Int +| KSym (Str | Int) +| KBad;
@@ -286,30 +371,37 @@ read? s more := _ -> {
   KChar |-> more -> charLit? -> { Up(ch | r) |-> (ch -> Tok.TChar | r) -> inU ; Down(m) |-> m -> inD } ;
   KHole(i) |-> (i -> Tok.THole | more) -> inU ;
   KSym(t | len) |-> (t -> Tok.TSym | s -> dropBytes len) -> inU ;
-  KFStr |-> "f\"…\" はまだ読めません" -> inD ;
+  KFStr |-> (() -> Tok.TFOpen | s -> dropBytes 2) -> inU ;
   else |-> "読めない字です" -> inD
 };
 
-spaced := () -> Gap.Spaced;
-tight := () -> Gap.Tight;
 
-(* src は全体、gap は次の字句の前に空白があるか、acc は読んだ字句(逆順)、s は残り *)
-lexFrom? : Str => Gap => Token* => Str => u'Token* +| d'LexErr;
-rec lexFrom? src gap acc := _ -> s |-> s -> unconsScalar? -> {
-  Down |-> acc -> reverse -> inU ;
-  Up(c | more) |-> (c | s) -> kindOf -> k |-> k -> {
-    KSpace |-> more -> lexFrom? src spaced acc ;
-    KComment |-> s -> dropBytes 2 -> comment? -> {
-      Up(r) |-> r -> lexFrom? src spaced acc ;
-      Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+(* src は全体、modes はどこを読んでいるか、gap は次の字句の前に空白があるか、acc は読んだ字句(逆順)、s は残り *)
+lexFrom? : Str => LexMode* => Gap => Token* => Str => u'Token* +| d'LexErr;
+rec lexFrom? src modes gap acc := _ -> s |-> modes -> whereOf -> {
+  WFStr |-> s -> fText? <> -> {
+    Up(t | stop | r) |-> r -> lexFrom? src (modes -> fModes stop) tight ((t | stop | r) -> fTokens src s acc) ;
+    Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+  } ;
+  else |-> s -> unconsScalar? -> {
+    Down |-> modes -> whereOf -> {
+      WTop |-> acc -> reverse -> inU ;
+      else |-> ("f\"…\" の { が閉じていません" | s -> offset src) -> LexErr.LexErr -> inD
     } ;
-    else |-> k -> read? s more -> {
-      Up(t | r) |-> r -> lexFrom? src tight (((t | (s -> offset src | r -> offset src) | gap) -> Token.Token | acc) -> (:)) ;
-      Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+    Up(c | more) |-> (c | s) -> kindOf -> k |-> k -> {
+      KSpace |-> more -> lexFrom? src modes spaced acc ;
+      KComment |-> s -> dropBytes 2 -> comment? -> {
+        Up(r) |-> r -> lexFrom? src modes spaced acc ;
+        Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+      } ;
+      else |-> k -> read? s more -> {
+        Up(t | r) |-> r -> lexFrom? src (t -> nextModes modes) tight ((t -> token (s -> offset src) (r -> offset src) gap | acc) -> (:)) ;
+        Down(m) |-> (m | s -> offset src) -> LexErr.LexErr -> inD
+      }
     }
   }
 };
 
 (* 字句に分ける。最初の字句の前は、空白があるものとする *)
 lex? : Str => u'Token* +| d'LexErr;
-lex? := _ -> src |-> src -> lexFrom? src spaced <>;
+lex? := _ -> src |-> src -> lexFrom? src <> spaced <>;

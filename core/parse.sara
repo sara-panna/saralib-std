@@ -140,7 +140,9 @@ startsAtom := _ -> st |-> st -> peek -> {
   TStr(s) |-> yes ;
   TChar(c) |-> yes ;
   THole(i) |-> yes ;
-  TSym(s) |-> <s -> isStr "(", st -> listStart> -> anyOf
+  TFOpen |-> yes ;
+  TSym(s) |-> <s -> isStr "(", st -> listStart> -> anyOf ;
+  else |-> no
 };
 
 (* 後ろに .1 と付けられない式(つなげて書くのは許さない) *)
@@ -166,6 +168,8 @@ and application? : Cx => St => u'(Expr Span | St) +| d'ParseErr
 and appMore? : Cx => (Expr Span | St) => u'(Expr Span | St) +| d'ParseErr
 and atom? : Cx => St => u'(Expr Span | St) +| d'ParseErr
 and atomHead? : Cx => St => u'(Expr Span | St) +| d'ParseErr
+and interpol? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
+and embed? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
 and listItems? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
 and paren? : Cx => Int => St => u'(Expr Span | St) +| d'ParseErr
 and parenItems? : Cx => Int => (Expr Span)* => St => u'(Expr Span | St) +| d'ParseErr
@@ -293,6 +297,9 @@ atomHead? cx := _ -> st |-> st -> here -> a |-> st -> adv -> st1 |-> st -> peek 
   TStr(s) |-> s -> Lit.LStr -> Node.ELit -> done a st1 ;
   TChar(c) |-> c -> Lit.LChar -> Node.ELit -> done a st1 ;
   THole(i) |-> (i | () -> Node.EHole -> at a st1) -> Node.EProj -> done a st1 ;
+  TFOpen |-> st1 -> interpol? cx a <> ;
+  TFText(t) |-> st -> fail? "式が必要です" ;
+  TFClose |-> st -> fail? "式が必要です" ;
   TName(x) |-> x -> isStr "_" -> {
     Yes |-> () -> Node.EHole -> done a st1 ;
     No |-> <st -> symAt 1 ".", st -> peekAt 2 -> anyName> -> allOf -> {
@@ -314,6 +321,29 @@ atomHead? cx := _ -> st |-> st -> here -> a |-> st -> adv -> st1 |-> st -> peek 
     (s = "(")? -> st1 -> paren? (cx -> outList) a ;
     else -> st -> fail? "式が必要です"
   }
+};
+
+(* f"…" の中: 文字列の部分は ELit、{ 式 } は埋め込み。acc は読んだ部品(逆順) *)
+interpol? cx a acc := _ -> st |-> st -> here -> b |-> st -> adv -> st1 |-> st -> peek -> {
+  TFText(t) |-> st1 -> interpol? cx a ((t -> Lit.LStr -> Node.ELit -> at b st1 | acc) -> (:)) ;
+  TFClose |-> acc -> reverse -> Node.EInterpol -> done a st1 ;
+  TSym(s) |-> {
+    (s = "{")? -> st1 -> symAt 0 "}" -> {
+      Yes |-> st1 -> fail? "f\"…\" の { } の中に式がありません" ;
+      No |-> st1 -> embed? (cx -> outList) a acc
+    } ;
+    else -> st -> fail? "f\"…\" の中が読めません"
+  } ;
+  else |-> st -> fail? "f\"…\" の中が読めません"
+};
+
+(* 埋め込みの { の後: 式 1 つと } *)
+embed? cx a acc := _ -> pipeline? cx -> {
+  Up(e | st) |-> st -> symAt 0 "}" -> {
+    Yes |-> st -> adv -> interpol? cx a ((e | acc) -> (:)) ;
+    No |-> st -> fail? "f\"…\" の { } の中は、式 1 つです"
+  } ;
+  Down(m) |-> m -> inD
 };
 
 listItems? cx a acc := _ -> pipeline? cx -> {

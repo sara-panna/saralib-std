@@ -20,6 +20,7 @@ type Node Ann :=
   +| EApp ( func: Expr Ann | arg: Expr Ann )         (* f a *)
   +| ETuple (Expr Ann)*                              (* ( a | b ) *)
   +| EList (Expr Ann)*                               (* < a, b > *)
+  +| EInterpol (Expr Ann)*                           (* f"a{x}b"。文字列の部分は ELit (LStr …) *)
   +| EBox (Expr Ann)                                 (* [ 本体 ] *)
   +| ESensorCond (Expr Ann)                          (* ( 条件 )? *)
   +| EBranchGuard ( guards: ( cond: Expr Ann | body: Expr Ann )* | fallback: Expr Ann )
