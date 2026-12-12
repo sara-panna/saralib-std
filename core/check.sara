@@ -57,16 +57,18 @@ nameOf s t := _ -> findCtor s t -> { Up(c) |-> c -> { Ctor(s2 | t2 | sn | cn | s
 (* 枝が、和の構成子を全部受けているか。受けていなければ、足りない構成子の名前 *)
 type Uncovered := GapAt Str +| NoGap;
 
-hasArm : Arm* => Int => Int => Truth;
-rec hasArm arms s := _ -> t |-> arms -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s2 | t2 | x | body) |-> { ((s | t) = (s2 | t2))? -> () -> Truth.Yes ; else -> t -> hasArm rest s } } ;
-  Down |-> () -> Truth.No
-};
+(* 和 s のタグ t の枝なら上 *)
+armIs? : Int => Int => Arm => u'Arm +| d'Arm;
+armIs? s t := _ -> a |-> a -> { Arm(s2 | t2 | x | body) |-> { ((s | t) = (s2 | t2))? -> a -> inU ; else -> a -> inD } };
+
+(* 和 s のタグ t を受ける枝があれば上(t を運ぶ) *)
+hasArm? : Arm* => Int => Int => u'Int +| d'Int;
+hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> carrying t;
 
 gapOfSum : Arm* => Str => Ctor* => Uncovered;
 rec gapOfSum arms name := _ -> (:)? -> {
   Up(c | rest) |-> c -> { Ctor(s | t | sn | cn | sch) |->
-    { (sn = name)? -> t -> hasArm arms s -> { Yes |-> rest -> gapOfSum arms name ; No |-> cn -> Uncovered.GapAt } ;
+    { (sn = name)? -> t -> hasArm? arms s -> { Up |-> rest -> gapOfSum arms name ; Down |-> cn -> Uncovered.GapAt } ;
       else -> rest -> gapOfSum arms name } } ;
   Down |-> () -> Uncovered.NoGap
 };
@@ -83,35 +85,30 @@ rec gapOfLane arms cs st := _ -> (:)? -> {
 (* 最初の和(標準の二択)の番号は 1。上はタグ 1、下はタグ 2 *)
 missingArms : Ctor* => Arm* => Subst => Ty => Uncovered;
 missingArms cs arms st := _ -> prune st -> {
-  TSum(u | d) |-> 1 -> hasArm arms 1 -> {
-    No |-> cs -> nameOf 1 1 -> Uncovered.GapAt ;
-    Yes |-> 2 -> hasArm arms 1 -> { No |-> cs -> nameOf 1 2 -> Uncovered.GapAt ; Yes |-> () -> Uncovered.NoGap }
+  TSum(u | d) |-> 1 -> hasArm? arms 1 -> {
+    Down |-> cs -> nameOf 1 1 -> Uncovered.GapAt ;
+    Up |-> 2 -> hasArm? arms 1 -> { Down |-> cs -> nameOf 1 2 -> Uncovered.GapAt ; Up |-> () -> Uncovered.NoGap }
   } ;
   TCon(n | xs) |-> cs -> gapOfSum arms n ;
   TLane(l) |-> l -> gapOfLane arms cs st ;
   else |-> () -> Uncovered.NoGap
 };
 
-(* 型に関数が入っているか(関数は比べられない) *)
-hasFun : Subst => Ty => Truth;
-rec hasFun st := _ -> prune st -> {
-  TFun(a | b) |-> () -> Truth.Yes ;
-  TList(a) |-> a -> hasFun st ;
-  TTup(l) |-> l -> anyBy (hasFun st) ;
-  TSum(a | b) |-> <a, b> -> anyBy (hasFun st) ;
-  TLane(l) |-> l -> anyBy (hasFun st) ;
-  TCon(n | l) |-> l -> anyBy (hasFun st) ;
-  else |-> () -> Truth.No
+(* 型に関数が入っていれば上(関数は比べられない) *)
+hasFun? : Subst => Ty => u'Ty +| d'Ty;
+rec hasFun? st := _ -> t |-> t -> prune st -> p |-> p -> {
+  TFun(a | b) |-> t -> inU ;
+  else |-> p -> kidsOf -> find? (hasFun? st) -> carrying t
 };
 
-sumIs : Int => Arm => Truth;
-sumIs s := _ -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> () -> Truth.Yes ; else -> () -> Truth.No } };
+sumIs? : Int => Arm => u'Arm +| d'Arm;
+sumIs? s := _ -> a |-> a -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> a -> inU ; else -> a -> inD } };
 
-(* 和の番号が 1 つだけか *)
-oneSum : Arm* => Truth;
-oneSum := _ -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> allBy (sumIs s) } ;
-  Down |-> () -> Truth.No
+(* 枝の和の番号が 1 つだけなら上 *)
+oneSum? : Arm* => u'Arm* +| d'Arm*;
+oneSum? := _ -> as |-> as -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> each? (sumIs? s) -> carrying as } ;
+  Down |-> as -> inD
 };
 
 resultOf : Ty => Ty;
@@ -132,8 +129,8 @@ two := _ -> (:)? -> {
   Down |-> () -> Missing.Missing -> inD
 };
 
-isArith : Prim => Truth;
-isArith := _ -> { Cons |-> () -> Truth.No ; else |-> () -> Truth.Yes };
+arith? : Prim => u'Prim +| d'Prim;
+arith? := _ -> p |-> p -> { Cons |-> p -> inD ; else |-> p -> inU };
 
 (* 引数が 1 つの演算: (引数の型 | 結果の型)。concat : Str* => Str、codePoint : Char => Int、lenBytes : Str => Int、toStr : Char => Str *)
 unaryOf : Prim => u'(Ty | Ty) +| d'();
@@ -147,6 +144,9 @@ unaryOf := _ -> {
 
 (* ---- 集める ---- *)
 
+(* 分ける枝が、構成子を全部受ける必要があるか(else |-> がなければ要る) *)
+type Coverage := NeedAll +| HasFallback;
+
 (* 確かめること。解くときに、並んだ順に見る *)
 type Item := Same (Ty | Ty)                      (* 同じ型 *)
            +| Fits (Ty | Ty)                     (* 受ける側の型に、式の型が入る *)
@@ -155,8 +155,8 @@ type Item := Same (Ty | Ty)                      (* 同じ型 *)
            +| Unpack (Int | Ty | Ty*)            (* 束を開く: 名前の数、束の型、成分の型 *)
            +| Call (Ty | Ty | Ty)                (* 呼ぶ: 関数の型、引数の型、結果の型 *)
            +| Compare (Test | Ty | Ty)           (* 比べる: テスト、左の型、右の型 *)
-           +| Shape (Ty | Ty* | Ty* | Arm* | Truth)
-                                                 (* 分ける: 分ける値の型、枝の和の型、枝の構成子の和の並び、枝、else がないか *)
+           +| Shape (Ty | Ty* | Ty* | Arm* | Coverage)
+                                                 (* 分ける: 分ける値の型、枝の和の型、枝の構成子の和の並び、枝、全部受ける必要があるか *)
            +| Join (Ty* | Ty | Ty | Ty);         (* まとめる: 枝の型、結果、上、下 *)
 
 (* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表、
@@ -257,12 +257,12 @@ gather sc p := _ -> {
       Up(a) |-> (res | a -> check sc want (p -> childAt 1)) ;
       Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
     } ;
-    Down |-> op -> isArith -> {
-      Yes |-> args -> two -> {
+    Down |-> op -> arith? -> {
+      Up |-> args -> two -> {
         Up(a | b) |-> (intTy | b -> check sc intTy (p -> childAt 2) -> after (a -> check sc intTy (p -> childAt 1))) ;
         Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
       } ;
-      No |-> args -> two -> {
+      Down |-> args -> two -> {
         Up(h | t) |-> h -> gather sc (p -> childAt 1) -> (th | ih) |->
           (th -> Ty.TList | t -> check sc (th -> Ty.TList) (p -> childAt 2) -> after ih) ;
         Down |-> args -> gatherAll sc 1 p -> (ts | is) |-> (p -> varAt 0 | is)
@@ -274,10 +274,10 @@ gather sc p := _ -> {
     (p -> varAt 0 | p -> varAt (0 - 1) | p -> varAt (0 - 2)) -> (r | up | down) |-> fb -> {
       Fall(x | k) |-> k -> gather (sc -> withLocal x ts) (p -> childAt ((as -> count) + 2)) -> (te | ie) |->
         (r | <(bodies -> after <te> | r | up | down) -> Item.Join> -> after ie -> after ib
-             -> after (<(ts | sums | ress | as | () -> Truth.No) -> Item.Shape> -> after is)) ;
+             -> after (<(ts | sums | ress | as | () -> Coverage.HasFallback) -> Item.Shape> -> after is)) ;
       Stop |->
         (r | <(bodies | r | up | down) -> Item.Join> -> after ib
-             -> after (<(ts | sums | ress | as | () -> Truth.Yes) -> Item.Shape> -> after is))
+             -> after (<(ts | sums | ress | as | () -> Coverage.NeedAll) -> Item.Shape> -> after is))
     } ;
   CGuard(gs | e) |-> gs -> guardArms sc 1 p -> (bodies | ib) |->
     e -> gather sc (p -> childAt ((gs -> count) + 1)) -> (te | ie) |->
@@ -366,33 +366,33 @@ bindOf sc t q := _ -> args |-> t -> {
 
 (* 流れてくる値の型と、枝の構成子の和(rs)を合わせる。2 つ以上の和が並ぶなら、流れてくる値は下のレーンの並び *)
 fitFlow? : Arm* => Ty => Ty* => Subst => u'Subst +| d'Problem;
-fitFlow? as ts rs := _ -> st |-> as -> oneSum -> {
-  Yes |-> ts -> prune st -> {
+fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
+  Up |-> ts -> prune st -> {
     TLane(l) |-> st -> laneFits? ts (rs -> mkLane st) ;
     else |-> rs -> (:)? -> { Up(r | more) |-> st -> unifyOr? ts r ; Down |-> st -> inU }
   } ;
-  No |-> ts -> isVar st -> {
-    Yes |-> st -> unifyOr? ts (rs -> mkLane st) ;
-    No |-> st -> laneFits? ts (rs -> mkLane st)
+  Down |-> ts -> unbound? st -> {
+    Up |-> st -> unifyOr? ts (rs -> mkLane st) ;
+    Down |-> st -> laneFits? ts (rs -> mkLane st)
   }
 };
 
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
 alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
 rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
-  Up(res | rest) |-> (ts -> isSum st | res -> isSum st) -> (a | b) |-> a -> both b -> {
-    Yes |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
-    No |-> st -> alignSums? ts rest
+  Up(res | rest) |-> <ts, res> -> each? (sum? st) -> {
+    Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
+    Down |-> st -> alignSums? ts rest
   } ;
   Down |-> st -> inU
 };
 
-covered? : Ctor* => Arm* => Ty => Truth => Subst => u'Subst +| d'Problem;
-covered? cs as ts needAll := _ -> st |-> ts -> isVar st -> {
-  Yes |-> "switch" -> Problem.Unknown -> problem ;
-  No |-> needAll -> {
-    Yes |-> ts -> missingArms cs as st -> { GapAt(c) |-> c -> Problem.MissingArm -> problem ; NoGap |-> st -> inU } ;
-    No |-> st -> inU
+covered? : Ctor* => Arm* => Ty => Coverage => Subst => u'Subst +| d'Problem;
+covered? cs as ts cov := _ -> st |-> ts -> unbound? st -> {
+  Up |-> "switch" -> Problem.Unknown -> problem ;
+  Down |-> cov -> {
+    NeedAll |-> ts -> missingArms cs as st -> { GapAt(c) |-> c -> Problem.MissingArm -> problem ; NoGap |-> st -> inU } ;
+    HasFallback |-> st -> inU
   }
 };
 
@@ -402,11 +402,11 @@ compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
   Up(s2) |-> ta -> prune s2 -> pa |-> pa -> {
     TVar(n) |-> "compare" -> Problem.Unknown -> problem ;
     else |-> t -> {
-      Eq |-> pa -> hasFun s2 -> { Yes |-> () -> Problem.CompareFunction -> problem ; No |-> s2 -> inU } ;
+      Eq |-> pa -> hasFun? s2 -> { Up |-> () -> Problem.CompareFunction -> problem ; Down |-> s2 -> inU } ;
       Lt |-> pa -> {
-        TCon(n | xs) |-> n -> isNumeric -> {
-          Yes |-> s2 -> inU ;
-          No |-> { (n = "Str")? -> { ((xs -> count) = 0)? -> s2 -> inU ; else -> () -> Problem.LessType -> problem } ;
+        TCon(n | xs) |-> n -> numeric? -> {
+          Up |-> s2 -> inU ;
+          Down |-> { (n = "Str")? -> { ((xs -> count) = 0)? -> s2 -> inU ; else -> () -> Problem.LessType -> problem } ;
                    else -> () -> Problem.LessType -> problem }
         } ;
         else |-> () -> Problem.LessType -> problem
@@ -438,7 +438,7 @@ step? cs item := _ -> st |-> item -> {
     else |-> "call" -> Problem.Unknown -> problem
   } ;
   Compare(t | ta | tb) |-> st -> compared? t ta tb ;
-  Shape(ts | sums | ress | as | needAll) |-> st -> alignSums? ts sums ->? fitFlow? as ts ress ->? covered? cs as ts needAll ;
+  Shape(ts | sums | ress | as | cov) |-> st -> alignSums? ts sums ->? fitFlow? as ts ress ->? covered? cs as ts cov ;
   Join(ts | r | up | down) |-> st -> join? ts r up down
 };
 
@@ -455,11 +455,15 @@ rec solve? cs items := _ -> st |-> items -> (:)? -> {
    - シグネチャのない値の定義は、式から型を組み立てて、下の定義で使う。
    定義の場所は、上から数えた番号 <d>。当てはめの表は、定義をまたいで次へ渡す *)
 
-isLam : Core => Truth;
-isLam := _ -> { CLam(x | b) |-> () -> Truth.Yes ; else |-> () -> Truth.No };
+(* rec の組の中の定義か *)
+type Grouped := InRecGroup +| Alone;
 
-either : Truth => Truth => Truth;
-either a := _ -> { Yes |-> () -> Truth.Yes ; No |-> a };
+lam? : Core => u'Core +| d'Core;
+lam? := _ -> c |-> c -> { CLam(x | b) |-> c -> inU ; else |-> c -> inD };
+
+(* シグネチャが要る定義なら上: 関数か、rec の組の仲間 *)
+needsSig? : Grouped => Core => u'Core +| d'Core;
+needsSig? g := _ -> c |-> g -> { InRecGroup |-> c -> inU ; Alone |-> c -> lam? };
 
 (* 定義をまたいで渡すもの: 定義の名前の型、当てはめの表、次の定義の番号 *)
 type Known := Known ((Str | Ty)* | Subst | Int);
@@ -470,23 +474,23 @@ failAt x := _ -> p |-> (x | p) -> Failure.Failure -> inD;
 topScope : Ctor* => (Str | Ty)* => Subst => CheckScope;
 topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> CheckScope.CheckScope;
 
-checkDef? : Ctor* => (Str | Ty)* => Truth => Str => Core => Known => u'Known +| d'Failure;
+checkDef? : Ctor* => (Str | Ty)* => Grouped => Str => Core => Known => u'Known +| d'Failure;
 checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup x -> {
   Up(t) |-> st -> solve? cs (c -> check sc (t -> rigid) at) -> {
     Up(s1) |-> (ks | s1 | d + 1) -> Known.Known -> inU ;
     Down(p) |-> p -> failAt x
   } ;
-  Down |-> c -> isLam -> either inRec -> {
-    Yes |-> () -> Problem.NeedSignature -> failAt x ;
-    No |-> c -> gather sc at -> (t | is) |-> st -> solve? cs is -> {
+  Down |-> c -> needsSig? inRec -> {
+    Up |-> () -> Problem.NeedSignature -> failAt x ;
+    Down |-> c -> gather sc at -> (t | is) |-> st -> solve? cs is -> {
       Up(s1) |-> (((x | t) -> consTo ks) | s1 | d + 1) -> Known.Known -> inU ;
       Down(p) |-> p -> failAt x
     }
   }
 } };
 
-rec checkDefs? : Ctor* => (Str | Ty)* => Truth => Known => Def* => u'Known +| d'Failure
-and checkDefsFrom? : Ctor* => (Str | Ty)* => Truth => Def* => Known => u'Known +| d'Failure;
+rec checkDefs? : Ctor* => (Str | Ty)* => Grouped => Known => Def* => u'Known +| d'Failure
+and checkDefsFrom? : Ctor* => (Str | Ty)* => Grouped => Def* => Known => u'Known +| d'Failure;
 checkDefs? cs sigs inRec kn := _ -> (:)? -> {
   Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> checkDef? cs sigs inRec x c ->? checkDefsFrom? cs sigs inRec rest } ;
   Down |-> kn -> inU
@@ -497,8 +501,8 @@ rec checkGroups? : Ctor* => (Str | Ty)* => Known => Group* => u'Known +| d'Failu
 and checkGroupsFrom? : Ctor* => (Str | Ty)* => Group* => Known => u'Known +| d'Failure;
 checkGroups? cs sigs kn := _ -> (:)? -> {
   Up(g | rest) |-> g -> {
-    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.No) kn ->? checkGroupsFrom? cs sigs rest ;
-    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Truth.Yes) kn ->? checkGroupsFrom? cs sigs rest
+    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.Alone) kn ->? checkGroupsFrom? cs sigs rest ;
+    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.InRecGroup) kn ->? checkGroupsFrom? cs sigs rest
   } ;
   Down |-> kn -> inU
 };

@@ -13,7 +13,6 @@
      その場所に %missing… という名前を置く(Core の検査か実行で見つかる)。 *)
 
 use core.syntax;
-use core.truth;
 use core.types;
 use core.ty;
 use core.typing;
@@ -32,8 +31,11 @@ lxNotes := _ -> { Lx(ns | nts) |-> nts };
 withNames : Str* => Lx => Lx;
 withNames xs := _ -> { Lx(ns | nts) |-> (xs -> appendTo ns | nts) -> Lx.Lx };
 
-sees : Str => Lx => Truth;
-sees x := _ -> lxNames -> member x;
+(* 定義で隠した名前なら Up *)
+sees? : Lx => Str => u'Str +| d'Str;
+sees? lx := _ -> x |-> x -> oneOf? (lx -> lxNames);
+unseen? : Lx => Str => u'Str +| d'Str;
+unseen? lx := _ -> sees? lx -> flip;
 
 (* ---- Core を組む部品 ---- *)
 
@@ -102,9 +104,9 @@ ctorAt p at := _ -> lxNotes -> ctorNoteAt at -> { Up(k) |-> k -> wrapCtor p ; Do
 (* ---- 名前で呼ぶ Core の演算(定義で隠されていなければ) ---- *)
 
 builtin : Int* => Str => Lx => u'Core +| d'();
-builtin p x := _ -> sees x -> {
-  Yes |-> () -> inD ;
-  No |-> fresh "x" p -> y |-> {
+builtin p x := _ -> lx |-> x -> sees? lx -> {
+  Up |-> () -> inD ;
+  Down |-> fresh "x" p -> y |-> {
     (x = "concat")? -> cfn y (cop (() -> Prim.Concat) <y -> cv>) -> inU ;
     (x = "codePoint")? -> cfn y (cop (() -> Prim.CodePoint) <y -> cv>) -> inU ;
     (x = "lenBytes")? -> cfn y (cop (() -> Prim.LenBytes) <y -> cv>) -> inU ;
@@ -146,27 +148,25 @@ leafOf lx := _ -> (pt | b) |-> (lx -> lxNotes -> armNoteAt (b -> posOf) | pt -> 
 firstKeys : (Int | Int)* => Leaf* => (Int | Int)*;
 rec firstKeys seen := _ -> (:)? -> {
   Up(l | rest) |-> l -> leafPath -> (:)? -> {
-    Up(k | more) |-> k -> keyIn seen -> {
-      Yes |-> rest -> firstKeys seen ;
-      No |-> (k | rest -> firstKeys (seen -> appendTo <k>)) -> (:)
+    Up(k | more) |-> k -> oneOf? seen -> {
+      Up |-> rest -> firstKeys seen ;
+      Down |-> (k | rest -> firstKeys (seen -> appendTo <k>)) -> (:)
     } ;
     Down |-> rest -> firstKeys seen
   } ;
   Down |-> <>
 };
 
-headedBy : (Int | Int) => Leaf => Truth;
-headedBy k := _ -> leafPath -> (:)? -> { Up(h | t) |-> { (h = k)? -> yes ; else -> no } ; Down |-> no };
+headedBy? : (Int | Int) => Leaf => u'Leaf +| d'Leaf;
+headedBy? k := _ -> l |-> l -> leafPath -> (:)? -> { Up(h | t) |-> h -> same? k -> carrying l ; Down |-> l -> inD };
 
 (* 先頭の構成子を 1 つはがした枝 *)
 popLeaf : Leaf => Leaf;
 popLeaf := _ -> { Leaf(ks | xs | b) |-> (ks -> (:)? -> { Up(h | t) |-> t ; Down |-> <> } | xs | b) -> Leaf.Leaf };
 
-isLeafEnd : Leaf => Truth;
-isLeafEnd := _ -> leafPath -> (:)? -> { Up(h | t) |-> no ; Down |-> yes };
-
-notLeafEnd : Leaf => Truth;
-notLeafEnd := _ -> isLeafEnd -> notT;
+(* 構成子を全部はがした枝なら Up *)
+leafEnd? : Leaf => u'Leaf +| d'Leaf;
+leafEnd? := _ -> l |-> l -> leafPath -> (:)? -> { Up(h | t) |-> l -> inD ; Down |-> l -> inU };
 
 (* 束を受けた名前: 1 つなら Let、0 か 2 つ以上なら Open *)
 receive : Str* => Str => Core => Core;
@@ -182,10 +182,7 @@ receiveIf xs b := _ -> k |-> xs -> (:)? -> { Up(h | t) |-> k -> receive xs b ; D
 (* Str に聞くテストの名前(uncons ( fn [ … ] | fn [ … ] ) の形) *)
 askName : Lx => Expr Span => u'Str +| d'();
 askName lx := _ -> nodeIn -> {
-  EVar(x) |-> x -> isAskName -> {
-    Yes |-> lx -> sees x -> { Yes |-> () -> inD ; No |-> x -> inU } ;
-    No |-> () -> inD
-  } ;
+  EVar(x) |-> x -> all? <askPrim?, unseen? lx> -> { Up(nm) |-> nm -> inU ; Down |-> () -> inD } ;
   else |-> () -> inD
 };
 
@@ -198,8 +195,8 @@ askTest := _ -> x |-> {
 };
 
 (* eachLane f の段か *)
-isEachLane : Lx => Expr Span => Truth;
-isEachLane lx := _ -> nodeIn -> { EVar(x) |-> <x -> isStr "eachLane", lx -> sees x -> notT> -> allOf ; else |-> no };
+eachLane? : Lx => Expr Span => u'(Expr Span) +| d'(Expr Span);
+eachLane? lx := _ -> e |-> e -> nodeIn -> { EVar(x) |-> x -> all? <same? "eachLane", unseen? lx> -> carrying e ; else |-> e -> inD };
 
 (* 番号 1 から n *)
 upTo : Int => Int => Int*;
@@ -222,9 +219,9 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EHole |-> fl -> { Flowing(x) |-> x -> cv ; Dry |-> missing at } ;
   EUnit |-> cunit ;
   ELit(l) |-> l -> { LInt(k) |-> k -> Core.CInt ; LStr(s) |-> s -> Core.CStr ; LChar(c) |-> c -> codePoint -> Core.CChar } ;
-  EVar(x) |-> lx -> sees x -> {
-    Yes |-> x -> cv ;
-    No |-> lx -> builtin p x -> { Up(c) |-> c ; Down |-> lx -> lxNotes -> ctorNoteAt at -> { Up(k) |-> k -> wrapCtor p ; Down |-> x -> cv } }
+  EVar(x) |-> x -> sees? lx -> {
+    Up |-> x -> cv ;
+    Down |-> lx -> builtin p x -> { Up(c) |-> c ; Down |-> lx -> lxNotes -> ctorNoteAt at -> { Up(k) |-> k -> wrapCtor p ; Down |-> x -> cv } }
   } ;
   EDotIdent(x) |-> lx -> ctorAt p at ;
   EQual(tn | x) |-> lx -> ctorAt p at ;
@@ -253,7 +250,7 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EPipe(l | r) |-> fresh "x" p -> x |-> cbind x (l -> lowerE lx fl (p -> childAt 1)) (r -> stageE lx fl x (p -> childAt 2)) ;
   ETry(l | r) |-> (fresh "t" p | fresh "v" p | fresh "e" p) -> (x | v | d) |->
     r -> lowerE lx (() -> Flow.Dry) (p -> childAt 2) -> f |-> cap f (v -> cv) -> called |->
-    r -> calleeName -> { Up(nm) |-> nm -> endsWithQ ; Down |-> no } -> { Yes |-> called ; No |-> called -> inUp } -> upBody |->
+    r -> calleeName -> { Up(nm) |-> nm -> endsWithQ? ; Down |-> "" -> inD } -> { Up |-> called ; Down |-> called -> inUp } -> upBody |->
     cbind x (l -> lowerE lx fl (p -> childAt 1))
       ((x -> cv | <(1 | 1 | v | upBody) -> Arm.Arm, (1 | 2 | d | d -> cv -> inDown) -> Arm.Arm> | () -> Fallback.Stop) -> Core.CSwitch) ;
   ERecv(xs | b) |-> missing at ;
@@ -270,20 +267,20 @@ stageE lx fl x q s := s -> (sp | n) |-> sp -> (at | to) |-> x -> Flow.Flowing ->
     Absent |-> leaves -> switchOn lx x q (() -> inD)
   } ;
   ESensorCond(c) |-> c -> condOf lx x (q -> childAt 1) ;
-  EApp(f | a) |-> <f -> askName lx -> { Up(nm) |-> yes ; Down |-> no }, a -> twoBoxes> -> allOf -> {
-    Yes |-> f -> askName lx -> { Up(nm) |-> nm ; Down |-> "" } -> nm |-> a -> nodeIn -> { ETuple(bs) |-> bs ; else |-> <> } -> bs |->
+  EApp(f | a) |-> f -> askName lx -> { Up(nm) |-> a -> twoBoxes? -> carrying nm ; Down |-> "" -> inD } -> {
+    Up(nm) |-> a -> nodeIn -> { ETuple(bs) |-> bs ; else |-> <> } -> bs |->
       (bs -> lowerAll lx (() -> Flow.Dry) 1 q) -> cs |-> fresh "p" q -> pv |->
       cs -> (:)? -> { Up(yesF | r) |-> r -> (:)? -> { Up(noF | r2) |->
         { (nm = "sliceSpan")? -> <(1 | x -> cv) -> Core.CProj, (2 | x -> cv) -> Core.CProj> ; else -> <x -> cv> } -> args |->
         cguard1 (nm -> askTest) args pv (cap yesF (pv -> cv)) (cap noF cunit) ;
         Down |-> missing at } ; Down |-> missing at } ;
-    No |-> f -> isEachLane lx -> {
-      Yes |-> lx -> lxNotes -> lanesNoteAt at -> w |-> upTo 1 w -> map (laneName q) -> ls |->
+    Down |-> f -> eachLane? lx -> {
+      Up |-> lx -> lxNotes -> lanesNoteAt at -> w |-> upTo 1 w -> map (laneName q) -> ls |->
         copen ls (x -> cv) (ls -> perLane lx fl q a -> Core.CTuple) ;
-      No |-> s -> usesInput -> { Yes |-> s -> lowerE lx fx q ; No |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
+      Down |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
     }
   } ;
-  else |-> s -> usesInput -> { Yes |-> s -> lowerE lx fx q ; No |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
+  else |-> s -> usesInput? -> { Up |-> s -> lowerE lx fx q ; Down |-> cap (s -> lowerE lx (() -> Flow.Dry) q) (x -> cv) }
 };
 
 (* eachLane f: レーンごとに f を書く(呼ぶ fn なら、引数の型はレーンの型) *)
@@ -322,10 +319,10 @@ switchOn lx x q els := _ -> leaves |-> leaves -> firstKeys <> -> ks |->
   (x -> cv | ks -> armsOf lx x 1 q els leaves | els -> { Up(c) |-> (fresh "v" q | c) -> Fallback.Fall ; Down |-> () -> Fallback.Stop }) -> Core.CSwitch;
 
 armsOf lx x i q els leaves := _ -> (:)? -> {
-  Up(k | rest) |-> k -> (s | t) |-> q -> childAt i -> r |-> fresh "b" r -> b |-> leaves -> keepIf (headedBy k) -> map popLeaf -> group |->
-    group -> keepIf isLeafEnd -> (:)? -> {
+  Up(k | rest) |-> k -> (s | t) |-> q -> childAt i -> r |-> fresh "b" r -> b |-> leaves -> keep (headedBy? k) -> map popLeaf -> group |->
+    group -> keep leafEnd? -> (:)? -> {
       Up(lf | more) |-> lf -> { Leaf(ps | xs | body) |-> body -> lowerE (lx -> withNames xs) (b -> Flow.Flowing) (r -> childAt 1) -> receiveIf xs b } ;
-      Down |-> group -> keepIf notLeafEnd -> switchOn lx b r els
+      Down |-> group -> drop leafEnd? -> switchOn lx b r els
     } -> armBody |-> ((s | t | b | armBody) -> Arm.Arm | rest -> armsOf lx x (i + 1) q els leaves) -> (:) ;
   Down |-> <>
 };
@@ -337,9 +334,9 @@ rec lambdas xs := _ -> body |-> xs -> (:)? -> { Up(h | t) |-> body -> lambdas t 
 
 (* 定義 1 つの値。本体が _ を使うなら、入力の引数を 1 つ足す *)
 lowerDef : Lx => Int => Str* => Expr Span => Core;
-lowerDef lx d ps body := <d> -> p |-> lx -> withNames ps -> lx2 |-> body -> usesInput -> {
-  Yes |-> fresh "in" p -> x |-> body -> lowerE lx2 (x -> Flow.Flowing) p -> lambdas (ps -> appendTo <x>) ;
-  No |-> body -> lowerE lx2 (() -> Flow.Dry) p -> lambdas ps
+lowerDef lx d ps body := <d> -> p |-> lx -> withNames ps -> lx2 |-> body -> usesInput? -> {
+  Up |-> fresh "in" p -> x |-> body -> lowerE lx2 (x -> Flow.Flowing) p -> lambdas (ps -> appendTo <x>) ;
+  Down |-> body -> lowerE lx2 (() -> Flow.Dry) p -> lambdas ps
 };
 
 (* 展開しているあいだのこと: 見える名前、まだそろっていない rec の組(仲間の名前と、定義したもの)、出力 *)
@@ -348,21 +345,21 @@ type Walk := Walk (Str* | (Str* | Def*)* | Group*);
 (* rec … and … の組の、まだ定義していない仲間 *)
 groupWith : Str => (Str* | Def*)* => u'(Str* | Def*) +| d'();
 rec groupWith n := _ -> (:)? -> {
-  Up(g | rest) |-> g -> (ns | ds) |-> ns -> member n -> { Yes |-> g -> inU ; No |-> rest -> groupWith n } ;
+  Up(g | rest) |-> g -> (ns | ds) |-> n -> oneOf? ns -> { Up |-> g -> inU ; Down |-> rest -> groupWith n } ;
   Down |-> () -> inD
 };
 
-notMember : Str => (Str* | Def*) => Truth;
-notMember n := _ -> (ns | ds) |-> ns -> member n -> notT;
+hasMember? : Str => (Str* | Def*) => u'(Str* | Def*) +| d'(Str* | Def*);
+hasMember? n := _ -> g |-> g -> (ns | ds) |-> n -> oneOf? ns -> carrying g;
 
 otherGroups : Str => (Str* | Def*)* => (Str* | Def*)*;
-otherGroups n := _ -> keepIf (notMember n);
+otherGroups n := _ -> drop (hasMember? n);
 
 defName : Def => Str;
 defName := _ -> { Def(n | c) |-> n };
 
 defNamed : Str => Def* => u'Def +| d'();
-rec defNamed n := _ -> (:)? -> { Up(h | t) |-> h -> defName -> isStr n -> { Yes |-> h -> inU ; No |-> t -> defNamed n } ; Down |-> () -> inD };
+rec defNamed n := _ -> (:)? -> { Up(h | t) |-> h -> defName -> same? n -> { Up |-> h -> inU ; Down |-> t -> defNamed n } ; Down |-> () -> inD };
 
 (* 宣言の順に並べた組。そろっていなければ Down *)
 inOrder : Str* => Def* => u'Def* +| d'();
@@ -371,8 +368,8 @@ rec inOrder ns ds := ns -> (:)? -> {
   Down |-> <> -> inU
 };
 
-isTwoOrMore : Str* => Truth;
-isTwoOrMore := _ -> count -> c |-> { (1 < c)? -> yes ; else -> no };
+twoOrMore? : Str* => u'Str* +| d'Str*;
+twoOrMore? := _ -> ns |-> ns -> count -> c |-> { (1 < c)? -> ns -> inU ; else -> ns -> inD };
 
 walkOut : Walk => Group*;
 walkOut := _ -> { Walk(scope | pending | out) |-> out };
@@ -380,9 +377,9 @@ walkOut := _ -> { Walk(scope | pending | out) |-> out };
 lowerDecls : Note* => Int => Walk => (Decl Span)* => Group*;
 rec lowerDecls nts d w := _ -> (:)? -> {
   Up(h | rest) |-> w -> { Walk(scope | pending | out) |-> h -> {
-    DRecGroup(ns) |-> ns -> isTwoOrMore -> {
-      Yes |-> rest -> lowerDecls nts (d + 1) ((scope | pending -> appendTo <(ns | <>)> | out) -> Walk.Walk) ;
-      No |-> rest -> lowerDecls nts (d + 1) w
+    DRecGroup(ns) |-> ns -> twoOrMore? -> {
+      Up |-> rest -> lowerDecls nts (d + 1) ((scope | pending -> appendTo <(ns | <>)> | out) -> Walk.Walk) ;
+      Down |-> rest -> lowerDecls nts (d + 1) w
     } ;
     DDef(n | r | ps | body) |-> pending -> groupWith n -> {
       Up(ns | got) |-> (scope -> appendTo ns | nts) -> Lx.Lx -> lx |-> (n | body -> lowerDef lx d ps) -> Def.Def -> nd |->
@@ -391,8 +388,8 @@ rec lowerDecls nts d w := _ -> (:)? -> {
           Down |-> (scope | (pending -> otherGroups n) -> appendTo <(ns | got2)> | out) -> Walk.Walk
         } -> w2 |-> rest -> lowerDecls nts (d + 1) w2 ;
       Down |-> r -> {
-        Yes |-> ((n | scope) -> (:) | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Rec ;
-        No |-> (scope | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Plain
+        Recursive |-> ((n | scope) -> (:) | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Rec ;
+        NotRecursive |-> (scope | nts) -> Lx.Lx -> lx |-> <(n | body -> lowerDef lx d ps) -> Def.Def> -> Group.Plain
       } -> g |-> rest -> lowerDecls nts (d + 1) (((n | scope) -> (:) | pending | out -> appendTo <g>) -> Walk.Walk)
     } ;
     else |-> rest -> lowerDecls nts (d + 1) w

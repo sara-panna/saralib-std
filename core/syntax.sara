@@ -48,10 +48,15 @@ type TypeExpr :=
   +| TySum ( name: Str | payload: TypeExpr )*         (* u'A +| d'B(name は "u'" と "d'")と、type の C1 T +| C2。中身がなければ () *)
   +| TyLane ( lane: Str | ty: TypeExpr );             (* 和の外に 1 つだけ書いた u'A(lane は "u'" か "d'") *)
 
+(* rec の付いた宣言か *)
+type Recursion := Recursive +| NotRecursive;
+recursive := () -> Recursion.Recursive;
+notRecursive := () -> Recursion.NotRecursive;
+
 type Decl Ann :=
     DUse Str*                                        (* use a.b; *)
   +| DSig ( name: Str | ty: TypeExpr )
-  +| DDef ( name: Str | isRec: Truth | params: Str* | body: Expr Ann )
+  +| DDef ( name: Str | recursion: Recursion | params: Str* | body: Expr Ann )
   +| DRecGroup Str*                                  (* rec a : 型 and b : 型; の仲間(rec a : 型; なら 1 人)。仲間の DSig の前に置く *)
   +| DType ( name: Str | params: Str* | body: TypeExpr );
 
@@ -61,20 +66,15 @@ type ParseErr := ParseErr (Str | Int);
 (* ---- Core を書き出した形の、値に聞くテスト ----
    xs -> uncons ( fn [ (h | t) |-> … ] | fn [ () |-> … ] ) のように、名前のあとに fn [ ] を 2 つ並べた段。
    uncons、unconsScalar、sliceSpan、fromCodePoint は、この形でだけ書ける(定義した名前でなければ) *)
-isAskName : Str => Truth;
-isAskName := _ -> x |-> <x -> isStr "uncons", x -> isStr "unconsScalar", x -> isStr "sliceSpan", x -> isStr "fromCodePoint"> -> anyOf;
+askPrim? : Str => u'Str +| d'Str;
+askPrim? := _ -> oneOf? <"uncons", "unconsScalar", "sliceSpan", "fromCodePoint">;
 
-isFnBox : Expr Span => Truth;
-isFnBox := _ -> (sp | n) |-> n -> { EFnBox(b) |-> yes ; else |-> no };
+fnBox? : Expr Span => u'(Expr Span) +| d'(Expr Span);
+fnBox? := _ -> e |-> e -> (sp | n) |-> n -> { EFnBox(b) |-> e -> inU ; else |-> e -> inD };
 
-twoBoxes : Expr Span => Truth;
-twoBoxes := _ -> (sp | n) |-> n -> {
-  ETuple(xs) |-> xs -> (:)? -> {
-    Up(a | r) |-> r -> (:)? -> {
-      Up(b | r2) |-> r2 -> (:)? -> { Up(c | r3) |-> no ; Down |-> <a, b> -> allBy isFnBox } ;
-      Down |-> no
-    } ;
-    Down |-> no
-  } ;
-  else |-> no
+(* fn [ ] がちょうど 2 つ並んだ組なら上 *)
+twoBoxes? : Expr Span => u'(Expr Span) +| d'(Expr Span);
+twoBoxes? := _ -> e |-> e -> (sp | n) |-> n -> {
+  ETuple(xs) |-> xs -> pair? -> { Up(a | b) |-> <a, b> -> each? fnBox? -> carrying e ; Down |-> e -> inD } ;
+  else |-> e -> inD
 };
