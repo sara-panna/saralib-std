@@ -207,12 +207,15 @@ laneName q := _ -> i |-> q -> childAt i -> fresh "l";
 
 rec lowerE : Lx => Flow => Int* => Expr Span => Core
 and stageE : Lx => Flow => Str => Int* => Expr Span => Core
-and lowerAll : Lx => Flow => Int => Int* => (Expr Span)* => Core*
+and lowerAll : Lx => Flow => Int* => (Expr Span)* => Core*
+and lowerAt : Lx => Flow => Int* => (Int | Expr Span) => Core
 and cmpOf : Lx => Flow => Int* => Expr Span => (Test | Core*)
 and condOf : Lx => Str => Int* => Expr Span => Core
-and guardArms : Lx => Flow => Int => Int* => (Expr Span | Expr Span)* => GArm*
+and guardArms : Lx => Flow => Int* => (Expr Span | Expr Span)* => GArm*
+and guardArmAt : Lx => Flow => Int* => (Int | (Expr Span | Expr Span)) => GArm
 and switchOn : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => Core
-and armsOf : Lx => Str => Int => Int* => (u'Core +| d'()) => Leaf* => (Int | Int)* => Arm*
+and armsOf : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => (Int | Int)* => Arm*
+and armAt : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => (Int | (Int | Int)) => Arm
 and perLane : Lx => Flow => Int* => Expr Span => Str* => Core*;
 
 lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
@@ -227,10 +230,10 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
   EQual(tn | x) |-> lx -> ctorAt p at ;
   EProj(i | t) |-> (i | t -> lowerE lx fl (p -> childAt 1)) -> Core.CProj ;
   EApp(f | a) |-> cap (f -> lowerE lx fl (p -> childAt 1)) (a -> lowerE lx fl (p -> childAt 2)) ;
-  ETuple(xs) |-> xs -> lowerAll lx fl 1 p -> Core.CTuple ;
-  EList(xs) |-> xs -> lowerAll lx fl 1 p -> Core.CList ;
+  ETuple(xs) |-> xs -> lowerAll lx fl p -> Core.CTuple ;
+  EList(xs) |-> xs -> lowerAll lx fl p -> Core.CList ;
   EInterpol(xs) |-> xs -> (:)? -> {
-    Up(h | t) |-> cop (() -> Prim.Concat) <xs -> lowerAll lx fl 1 p -> Core.CList> ;
+    Up(h | t) |-> cop (() -> Prim.Concat) <xs -> lowerAll lx fl p -> Core.CList> ;
     Down |-> "" -> Core.CStr
   } ;
   EBox(b) |-> fresh "u" p -> u |-> cfn u (copen <> (u -> cv) (b -> lowerE lx (() -> Flow.Dry) (p -> childAt 1))) ;
@@ -240,7 +243,7 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
     else |-> cfn x (b -> lowerE lx fx (p -> childAt 1))
   } ;
   ESensorCond(c) |-> fresh "c" p -> x |-> cfn x (c -> condOf lx x (p -> childAt 1)) ;
-  EBranchGuard(gs | fb) |-> (gs -> guardArms lx fl 1 p | fb -> lowerE lx fl (p -> childAt ((gs -> count) + 1))) -> Core.CGuard ;
+  EBranchGuard(gs | fb) |-> (gs -> guardArms lx fl p | fb -> lowerE lx fl (p -> childAt ((gs -> count) + 1))) -> Core.CGuard ;
   EConsFn |-> (fresh "x" p | fresh "h" p | fresh "t" p) -> (x | h | t) |-> cfn x (copen <h, t> (x -> cv) (cop (() -> Prim.Cons) <h -> cv, t -> cv>)) ;
   EConsTest |-> p -> asking (() -> Test.Uncons) ;
   EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> o -> arith -> {
@@ -269,7 +272,7 @@ stageE lx fl x q s := s -> (sp | n) |-> sp -> (at | to) |-> x -> Flow.Flowing ->
   ESensorCond(c) |-> c -> condOf lx x (q -> childAt 1) ;
   EApp(f | a) |-> f -> askName lx -> { Up(nm) |-> a -> twoBoxes? -> carrying nm ; Down |-> "" -> inD } -> {
     Up(nm) |-> a -> nodeIn -> { ETuple(bs) |-> bs ; else |-> <> } -> bs |->
-      (bs -> lowerAll lx (() -> Flow.Dry) 1 q) -> cs |-> fresh "p" q -> pv |->
+      (bs -> lowerAll lx (() -> Flow.Dry) q) -> cs |-> fresh "p" q -> pv |->
       cs -> (:)? -> { Up(yesF | r) |-> r -> (:)? -> { Up(noF | r2) |->
         { (nm = "sliceSpan")? -> <(1 | x -> cv) -> Core.CProj, (2 | x -> cv) -> Core.CProj> ; else -> <x -> cv> } -> args |->
         cguard1 (nm -> askTest) args pv (cap yesF (pv -> cv)) (cap noF cunit) ;
@@ -289,10 +292,9 @@ perLane lx fl q f := _ -> (:)? -> {
   Down |-> <>
 };
 
-lowerAll lx fl i p := _ -> (:)? -> {
-  Up(h | t) |-> (h -> lowerE lx fl (p -> childAt i) | t -> lowerAll lx fl (i + 1) p) -> (:) ;
-  Down |-> <>
-};
+(* i 番目の式は、p の i 番目の子 *)
+lowerAll lx fl p := _ -> numbered -> map (lowerAt lx fl p);
+lowerAt lx fl p := _ -> (i | h) |-> h -> lowerE lx fl (p -> childAt i);
 
 (* 条件の中の比べる式。a > b は b < a *)
 cmpOf lx fl p c := c -> nodeIn -> {
@@ -308,24 +310,20 @@ cmpOf lx fl p c := c -> nodeIn -> {
 condOf lx x p c := c -> cmpOf lx (x -> Flow.Flowing) p -> (t | args) |->
   cguard1 t args (fresh "g" p) (x -> cv -> inUp) (x -> cv -> inDown);
 
-guardArms lx fl i p := _ -> (:)? -> {
-  Up(g | rest) |-> g -> (c | b) |-> p -> childAt i -> q |-> c -> cmpOf lx fl (q -> childAt 1) -> (t | args) |->
-    ((t | args | fresh "g" q | b -> lowerE lx fl (q -> childAt 2)) -> GArm.GArm | rest -> guardArms lx fl (i + 1) p) -> (:) ;
-  Down |-> <>
-};
+guardArms lx fl p := _ -> numbered -> map (guardArmAt lx fl p);
+guardArmAt lx fl p := _ -> (i | g) |-> g -> (c | b) |-> p -> childAt i -> q |->
+  c -> cmpOf lx fl (q -> childAt 1) -> (t | args) |-> (t | args | fresh "g" q | b -> lowerE lx fl (q -> childAt 2)) -> GArm.GArm;
 
 (* 値 x を、枝で分ける。els は、余ったものを受ける式(else。なければ Down) *)
 switchOn lx x q els := _ -> leaves |-> leaves -> firstKeys <> -> ks |->
-  (x -> cv | ks -> armsOf lx x 1 q els leaves | els -> { Up(c) |-> (fresh "v" q | c) -> Fallback.Fall ; Down |-> () -> Fallback.Stop }) -> Core.CSwitch;
+  (x -> cv | ks -> armsOf lx x q els leaves | els -> { Up(c) |-> (fresh "v" q | c) -> Fallback.Fall ; Down |-> () -> Fallback.Stop }) -> Core.CSwitch;
 
-armsOf lx x i q els leaves := _ -> (:)? -> {
-  Up(k | rest) |-> k -> (s | t) |-> q -> childAt i -> r |-> fresh "b" r -> b |-> leaves -> keep (headedBy? k) -> map popLeaf -> group |->
-    group -> keep leafEnd? -> (:)? -> {
-      Up(lf | more) |-> lf -> { Leaf(ps | xs | body) |-> body -> lowerE (lx -> withNames xs) (b -> Flow.Flowing) (r -> childAt 1) -> receiveIf xs b } ;
-      Down |-> group -> drop leafEnd? -> switchOn lx b r els
-    } -> armBody |-> ((s | t | b | armBody) -> Arm.Arm | rest -> armsOf lx x (i + 1) q els leaves) -> (:) ;
-  Down |-> <>
-};
+armsOf lx x q els leaves := _ -> numbered -> map (armAt lx x q els leaves);
+armAt lx x q els leaves := _ -> (i | k) |-> k -> (s | t) |-> q -> childAt i -> r |-> fresh "b" r -> b |->
+  leaves -> keep (headedBy? k) -> map popLeaf -> group |-> group -> keep leafEnd? -> (:)? -> {
+    Up(lf | more) |-> lf -> { Leaf(ps | xs | body) |-> body -> lowerE (lx -> withNames xs) (b -> Flow.Flowing) (r -> childAt 1) -> receiveIf xs b } ;
+    Down |-> group -> drop leafEnd? -> switchOn lx b r els
+  } -> armBody |-> (s | t | b | armBody) -> Arm.Arm;
 
 (* ---- 定義 ---- *)
 

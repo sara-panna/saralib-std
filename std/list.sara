@@ -141,6 +141,13 @@ rec zip ys := _ -> xs |-> xs -> (:)? -> {
   Down |-> <>
 };
 
+(* 番号を付ける: <a, b> -> numbered は <(1 | a), (2 | b)>。番号は束の _.1 と同じく 1 から *)
+numberedFrom : Int => A* => (Int | A)*;
+rec numberedFrom i := _ -> (:)? -> { Up(h | t) |-> ((i | h) | t -> numberedFrom (i + 1)) -> (:) ; Down |-> <> };
+
+numbered : A* => (Int | A)*;
+numbered := _ -> numberedFrom 1;
+
 (* 先頭から n 個と、その残り *)
 splitAt : Int => A* => (A* | A*);
 rec splitAt n := _ -> (:)? -> {

@@ -655,20 +655,41 @@ tyItem? := _ -> st |-> st -> sigAhead? -> {
 
 (* ---- 定義、シグネチャ、type、use ---- *)
 
-(* ファイルの中の type で宣言された構成子の名前。mode: 0 外、1 := 待ち、2 構成子の名前待ち、3 構成子の後、4 束の別名の中 *)
-ctorsIn : Int => Str* => Token* => Str*;
-rec ctorsIn mode acc := _ -> (:)? -> {
+(* ファイルの中の type で宣言された構成子の名前を、字句を前から見て集める。
+   読んでいるところごとに関数を分ける: type の外(ctorsIn)→ := まで(untilDef)→ 構成子の名前(ctorNext)
+   → +| か ; まで(afterCtor)。:= の次が名前でなければ束の別名なので、; まで飛ばす(skipAlias) *)
+rec ctorsIn : Str* => Token* => Str*
+and untilDef : Str* => Token* => Str*
+and ctorNext : Str* => Token* => Str*
+and afterCtor : Str* => Token* => Str*
+and skipAlias : Str* => Token* => Str*;
+
+ctorsIn acc := _ -> (:)? -> {
   Down |-> acc ;
-  Up(tk | ts) |-> tk -> tokOf -> t |-> {
-    (mode = 0)? -> t -> nameIs? "type" -> { Up |-> ts -> ctorsIn 1 acc ; Down |-> ts -> ctorsIn 0 acc } ;
-    (mode = 1)? -> t -> sym? ":=" -> { Up |-> ts -> ctorsIn 2 acc ; Down |-> ts -> ctorsIn 1 acc } ;
-    (mode = 2)? -> t -> { TName(c) |-> ts -> ctorsIn 3 ((c | acc) -> (:)) ; else |-> ts -> ctorsIn 4 acc } ;
-    (mode = 3)? -> t -> sym? "+|" -> {
-      Up |-> ts -> ctorsIn 2 acc ;
-      Down |-> t -> sym? ";" -> { Up |-> ts -> ctorsIn 0 acc ; Down |-> ts -> ctorsIn 3 acc }
-    } ;
-    else -> t -> sym? ";" -> { Up |-> ts -> ctorsIn 0 acc ; Down |-> ts -> ctorsIn 4 acc }
+  Up(tk | ts) |-> tk -> tokOf -> nameIs? "type" -> { Up |-> ts -> untilDef acc ; Down |-> ts -> ctorsIn acc }
+};
+
+untilDef acc := _ -> (:)? -> {
+  Down |-> acc ;
+  Up(tk | ts) |-> tk -> tokOf -> sym? ":=" -> { Up |-> ts -> ctorNext acc ; Down |-> ts -> untilDef acc }
+};
+
+ctorNext acc := _ -> (:)? -> {
+  Down |-> acc ;
+  Up(tk | ts) |-> tk -> tokOf -> { TName(c) |-> ts -> afterCtor ((c | acc) -> (:)) ; else |-> ts -> skipAlias acc }
+};
+
+afterCtor acc := _ -> (:)? -> {
+  Down |-> acc ;
+  Up(tk | ts) |-> tk -> tokOf -> t |-> t -> sym? "+|" -> {
+    Up |-> ts -> ctorNext acc ;
+    Down |-> t -> sym? ";" -> { Up |-> ts -> ctorsIn acc ; Down |-> ts -> afterCtor acc }
   }
+};
+
+skipAlias acc := _ -> (:)? -> {
+  Down |-> acc ;
+  Up(tk | ts) |-> tk -> tokOf -> sym? ";" -> { Up |-> ts -> ctorsIn acc ; Down |-> ts -> skipAlias acc }
 };
 
 (* 名前の並び(引数): 名前でないところまで *)
@@ -796,4 +817,4 @@ rec items? cx acc := _ -> st |-> st -> atEnd? -> {
 
 (* 構文の木を作る。ctors は、ファイルの外で宣言された構成子の名前 *)
 parse? : Str* => Token* => u'(Decl Span)* +| d'ParseErr;
-parse? ks := _ -> ts |-> (0 | ts) -> items? (() -> Nest.OutList | ts -> ctorsIn 0 ks) <>;
+parse? ks := _ -> ts |-> (0 | ts) -> items? (() -> Nest.OutList | ts -> ctorsIn ks) <>;
