@@ -710,10 +710,7 @@ tryCover cs hasFb at := _ -> paths |-> paths -> headsOf -> heads |-> heads -> ma
       }
     } ;
     Down |-> () -> inU
-  } -> {
-    Down(e) |-> e -> inD ;
-    Up |-> heads -> tryAllOk (tryCoverHead cs hasFb at paths) ->? try (fn [ hasFb -> { WithElse |-> () -> inU ; NoElse |-> sums -> tryAllOk (tryMissingIn cs heads at) } ])
-  };
+  } ->? try (fn [ heads -> tryAllOk (tryCoverHead cs hasFb at paths) ->? try (fn [ hasFb -> { WithElse |-> () -> inU ; NoElse |-> sums -> tryAllOk (tryMissingIn cs heads at) } ]) ]);
 tryCoverHead cs hasFb at paths := _ -> k |-> paths -> keep (headIs k?) -> map tailOf -> subs |->
   subs -> keep emptyPath? -> count -> leaves |-> subs -> drop emptyPath? -> nested |-> k -> keyName cs -> x |-> {
     (leaves > 1)? -> f"{x} の枝が 2 つあります" -> errAt at ;
