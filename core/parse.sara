@@ -182,7 +182,7 @@ twoWay? := _ -> all <symAt 0 "{"?, aNameAt 1?, any <notNameAt 1 "else"?, symAt 2
 (* 関数の引数になれる式の始まり *)
 startsAtom? : Cursor => u'Cursor +| d'Cursor;
 startsAtom? := _ -> st |-> st -> peek -> {
-  NameTok(x) |-> x -> oneOf <"mod", "and", "rec">? -> flip -> answerWith st ;
+  NameTok(x) |-> x -> in <"mod", "and", "rec">? -> flip -> answerWith st ;
   NumTok(n) |-> st -> inU ;
   StrTok(s) |-> st -> inU ;
   CharTok(c) |-> st -> inU ;
@@ -288,7 +288,7 @@ tryConcatenation cx := _ -> tryAdditive cx -> {
 tryAdditive cx := _ -> tryTerm cx ->? tryAddMore cx;
 
 tryAddMore cx := _ -> (a | st) |-> st -> peek -> {
-  SymTok(s) |-> s -> oneOf <"+", "-">? -> {
+  SymTok(s) |-> s -> in <"+", "-">? -> {
     Up |-> st -> advance -> tryTerm cx -> {
       Up(b | st2) |-> st2 -> op s (a | b) ->? tryAddMore cx ;
       Down(m) |-> m -> inD
@@ -301,7 +301,7 @@ tryAddMore cx := _ -> (a | st) |-> st -> peek -> {
 tryTerm cx := _ -> tryApplication cx ->? tryTermMore cx;
 
 tryTermMore cx := _ -> (a | st) |-> st -> peek -> {
-  SymTok(s) |-> s -> oneOf <"*", "/">? -> {
+  SymTok(s) |-> s -> in <"*", "/">? -> {
     Up |-> st -> advance -> tryApplication cx -> {
       Up(b | st2) |-> st2 -> op s (a | b) ->? tryTermMore cx ;
       Down(m) |-> m -> inD
@@ -535,7 +535,7 @@ tryPatRest cx n := _ -> st |-> st -> accept "#"? -> { Up(s) |-> s -> tryName ; D
   Up(memo | st2) |-> st2 -> accept "("? -> {
     Down(st3) |-> ((n | memo | () -> PatInner.PNone) -> Pat.Pat | st3) -> inU ;
     Up(st3) |-> cx -> (l | ks) |-> st3 -> peek -> {
-      NameTok(c) |-> c -> any <oneOf ks?, lanePrefix?>? -> { Up |-> st3 -> inU ; Down |-> st3 -> symAt 1 "."? } ;
+      NameTok(c) |-> c -> any <in ks?, lanePrefix?>? -> { Up |-> st3 -> inU ; Down |-> st3 -> symAt 1 "."? } ;
       else |-> st3 -> inD
     } -> {
       Up |-> st3 -> tryPattern cx -> {

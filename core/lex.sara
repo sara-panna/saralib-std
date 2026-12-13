@@ -73,7 +73,7 @@ wordC? := _ -> any <digit?, same '_'?, latin?>?;
 
 space? : Char => u'Char +| d'Char;
 (* 空白、タブ、CR、LF。CR には \r の書き方がないので \u{D} と書く *)
-space? := _ -> oneOf <' ', '\t', '\u{D}', '\n'>?;
+space? := _ -> in <' ', '\t', '\u{D}', '\n'>?;
 notSpace? : Char => u'Char +| d'Char;
 notSpace? := _ -> space? -> flip;
 
@@ -193,7 +193,7 @@ escape? := _ -> s |-> s -> unconsScalar? -> {
 
 (* 文字列の中で、特別な字(" \)でないか *)
 notStrSpecial? : Char => u'Char +| d'Char;
-notStrSpecial? := _ -> oneOf <'"', '\\'>? -> flip;
+notStrSpecial? := _ -> in <'"', '\\'>? -> flip;
 
 (* " の後ろ: (中身の部品 | 閉じた後)。特別でない字の続きは、まとめて 1 つの部品にする *)
 strPieces? : Str => u'(Str* | Str) +| d'Str;
@@ -269,7 +269,7 @@ unclosedF := "f\"…\" が閉じていません";
 
 (* f"…" の中で、特別な字(" \ { })か *)
 fSpecial? : Char => u'Char +| d'Char;
-fSpecial? := _ -> oneOf <'"', '\\', '{', '}'>?;
+fSpecial? := _ -> in <'"', '\\', '{', '}'>?;
 
 notFSpecial? : Char => u'Char +| d'Char;
 notFSpecial? := _ -> fSpecial? -> flip;

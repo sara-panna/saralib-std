@@ -26,7 +26,7 @@ std と同じ名前を自分で定義すると、自分のものが勝ちます(
 
 | ファイル | 中身 |
 |---|---|
-| [list.sara](list.sara) | `Opt`、`Res`、`Index`、条件で分ける(`keep`、`drop`、`partition`、`find?`、`all?`、`any?`、`oneOf?`)、並べ替えと取り出し(`reverse`、`at?`、`zip`、`splitAt`、`lookup?` など) |
+| [list.sara](list.sara) | `Opt`、`Res`、`Index`、条件で分ける(`keep`、`drop`、`partition`、`find?`、`all?`、`any?`、`in?`)、並べ替えと取り出し(`reverse`、`at?`、`zip`、`splitAt`、`lookup?` など) |
 | [str.sara](str.sara) | 区間 `Span` |
 | [lang/](lang/README.md) | `std.lang`: 言語を扱う型(`use std.lang;`) |
 

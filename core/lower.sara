@@ -33,7 +33,7 @@ withNames xs := _ -> { Lx(ns | nts) |-> (xs ++ ns | nts) -> Lx.Lx };
 
 (* 定義で隠した名前なら Up *)
 sees? : Lx => Str => u'Str +| d'Str;
-sees? lx := _ -> x |-> x -> oneOf (lx -> lxNames)?;
+sees? lx := _ -> x |-> x -> in (lx -> lxNames)?;
 unseen? : Lx => Str => u'Str +| d'Str;
 unseen? lx := _ -> sees lx? -> flip;
 
@@ -144,7 +144,7 @@ leafOf lx := _ -> (pt | b) |-> (lx -> lxNotes -> armNoteAt (b -> posOf) | pt -> 
 firstKeys : (Int | Int)* => Leaf* => (Int | Int)*;
 rec firstKeys seen := _ -> (:)? -> {
   Up(l | rest) |-> l -> leafPath -> (:)? -> {
-    Up(k | more) |-> k -> oneOf seen? -> {
+    Up(k | more) |-> k -> in seen? -> {
       Up |-> rest -> firstKeys seen ;
       Down |-> (k | rest -> firstKeys (seen ++ <k>)) -> (:)
     } ;
@@ -340,12 +340,12 @@ type Walk := Walk (Str* | (Str* | Def*)* | Group*);
 (* rec … and … の組の、まだ定義していない仲間 *)
 groupWith : Str => (Str* | Def*)* => u'(Str* | Def*) +| d'();
 rec groupWith n := _ -> (:)? -> {
-  Up(g | rest) |-> g -> (ns | ds) |-> n -> oneOf ns? -> { Up |-> g -> inU ; Down |-> rest -> groupWith n } ;
+  Up(g | rest) |-> g -> (ns | ds) |-> n -> in ns? -> { Up |-> g -> inU ; Down |-> rest -> groupWith n } ;
   Down |-> () -> inD
 };
 
 hasMember? : Str => (Str* | Def*) => u'(Str* | Def*) +| d'(Str* | Def*);
-hasMember? n := _ -> g |-> g -> (ns | ds) |-> n -> oneOf ns? -> answerWith g;
+hasMember? n := _ -> g |-> g -> (ns | ds) |-> n -> in ns? -> answerWith g;
 
 otherGroups : Str => (Str* | Def*)* => (Str* | Def*)*;
 otherGroups n := _ -> drop (hasMember n?);

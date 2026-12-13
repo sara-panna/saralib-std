@@ -16,7 +16,7 @@ res : Res Int Str;
 res := "x" -> Res.Err;
 
 main := ( ( <1, 2, 3, 4> -> keep small? | <1, 2, 3, 4> -> drop small? | <1, 2, 3, 4> -> partition small? )
-        | ( 2 -> oneOf <1, 2>? | 7 -> oneOf <1, 2>? )
+        | ( 2 -> in <1, 2>? | 7 -> in <1, 2>? )
         | ( 3 -> all <odd?, small?>? -> { Up(v) |-> v -> inD ; Down(v) |-> v -> inU }
           | 5 -> all <odd?, over4?>?
           | 2 -> any <odd?, over4?>?

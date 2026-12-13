@@ -75,7 +75,7 @@ splitLane? : Str => u'(Str | Str) +| d'Str;
 splitLane? := _ -> n |-> <"u'", "d'"> -> find (laneMark n?)? -> { Up(mr) |-> mr -> inU ; Down |-> n -> inD };
 
 askPrim? : Str => u'Str +| d'Str;
-askPrim? := _ -> oneOf <"uncons", "unconsScalar", "sliceSpan", "fromCodePoint">?;
+askPrim? := _ -> in <"uncons", "unconsScalar", "sliceSpan", "fromCodePoint">?;
 
 fnBox? : Expr Span => u'(Expr Span) +| d'(Expr Span);
 fnBox? := _ -> e |-> e -> (sp | n) |-> n -> { EFnBox(b) |-> e -> inU ; else |-> e -> inD };
