@@ -96,12 +96,12 @@ lessSym? := _ -> all <symAt 0 "<"?, notListStart?>?;
 sigAhead? : Cursor => u'Cursor +| d'Cursor;
 sigAhead? := _ -> all <aNameAt 0?, symAt 1 ":"?>?;
 
-fail? : Str => Cursor => u'A +| d'ParseErr;
-fail? m := _ -> st |-> (m | st -> currentStart) -> ParseErr.ParseErr -> inD;
+fail : Str => Cursor => u'A +| d'ParseErr;
+fail m := _ -> st |-> (m | st -> currentStart) -> ParseErr.ParseErr -> inD;
 
 (* 記号 s を読む *)
 tryExpect : Str => Cursor => u'Cursor +| d'ParseErr;
-tryExpect s := _ -> st |-> st -> symAt 0 s? -> { Up |-> st -> advance -> inU ; Down |-> st -> fail? (f"ここには {s} が必要です") };
+tryExpect s := _ -> st |-> st -> symAt 0 s? -> { Up |-> st -> advance -> inU ; Down |-> st -> fail (f"ここには {s} が必要です") };
 
 (* 記号 s があれば読む: Up(進めた) / Down(そのまま) *)
 accept? : Str => Cursor => u'Cursor +| d'Cursor;
@@ -112,7 +112,7 @@ skipSym : Str => Cursor => Cursor;
 skipSym s := _ -> st |-> st -> accept s? -> { Up(r) |-> r ; Down(r) |-> r };
 
 tryName : Cursor => u'(Str | Cursor) +| d'ParseErr;
-tryName := _ -> st |-> st -> peek -> { NameTok(x) |-> (x | st -> advance) -> inU ; else |-> st -> fail? "ここには名前が必要です" };
+tryName := _ -> st |-> st -> peek -> { NameTok(x) |-> (x | st -> advance) -> inU ; else |-> st -> fail "ここには名前が必要です" };
 
 (* item を sep で区切って並べたもの(1 つ以上)を、読んだ順のまま返す *)
 trySepBy : Str => (Cursor => u'(A | Cursor) +| d'ParseErr) => Cursor => u'(A* | Cursor) +| d'ParseErr;
@@ -321,7 +321,7 @@ tryTermMore cx := _ -> (a | st) |-> st -> peek -> {
 tryApplication cx := _ -> tryAtom cx ->? tryAppMore cx ->? closingQ;
 
 tryAppMore cx := _ -> (f | st) |-> st -> all <nameAt 0 "fn"?, symAt 1 "["?>? -> {
-  Up |-> st -> fail? "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ])" ;
+  Up |-> st -> fail "fn [ ] を引数に渡すときは、カッコで包みます。例: map (fn [ x |-> x + 1 ])" ;
   Down |-> st -> startsAtom? -> {
     Up |-> st -> tryAtom cx -> {
       Up(a | st2) |-> (f | a) -> Node.EApp -> withSpanUp (f -> startOf) st2 ->? tryAppMore cx ;
@@ -335,14 +335,14 @@ tryAtom cx := _ -> st |-> st -> currentStart -> a |-> st -> noMoreDot? -> alread
   Up(e | st2) |-> st2 -> symAt 0 "."? -> {
     Down |-> (e | st2) -> inU ;
     Up |-> already -> {
-      Up |-> st2 -> fail? chained ;
+      Up |-> st2 -> fail chained ;
       Down |-> st2 -> advance -> st3 |-> st3 -> peek -> {
-        NumTok(n) |-> { (n < 1)? -> st3 -> fail? "番号は 1 から始まります(.1 が 1 番目)" ;
+        NumTok(n) |-> { (n < 1)? -> st3 -> fail "番号は 1 から始まります(.1 が 1 番目)" ;
                       else -> st3 -> advance -> st4 |-> st4 -> symAt 0 "."? -> {
-                        Up |-> st4 -> fail? chained ;
+                        Up |-> st4 -> fail chained ;
                         Down |-> (n | e) -> Node.EProj -> withSpanUp a st4
                       } } ;
-        else |-> st3 -> fail? ". の後には番号を書きます"
+        else |-> st3 -> fail ". の後には番号を書きます"
       }
     }
   } ;
@@ -355,8 +355,8 @@ tryAtomHead cx := _ -> st |-> st -> currentStart -> a |-> st -> advance -> st1 |
   CharTok(c) |-> c -> Lit.LChar -> Node.ELit -> withSpanUp a st1 ;
   HoleTok(i) |-> (i | () -> Node.EHole -> withSpan a st1) -> Node.EProj -> withSpanUp a st1 ;
   FStrOpen |-> st1 -> tryInterpol cx -> { Up(ps | st2) |-> ps -> Node.EInterpol -> withSpanUp a st2 ; Down(m) |-> m -> inD } ;
-  FStrText(t) |-> st -> fail? "式が必要です" ;
-  FStrClose |-> st -> fail? "式が必要です" ;
+  FStrText(t) |-> st -> fail "式が必要です" ;
+  FStrClose |-> st -> fail "式が必要です" ;
   NameTok(x) |-> x -> same "_"? -> {
     Up |-> () -> Node.EHole -> withSpanUp a st1 ;
     Down |-> st -> all <symAt 1 "."?, aNameAt 2?>? -> {
@@ -368,7 +368,7 @@ tryAtomHead cx := _ -> st |-> st -> currentStart -> a |-> st -> advance -> st1 |
     }
   } ;
   SymTok(s) |-> {
-    (s = ".")? -> st1 -> peek -> { NameTok(c) |-> c -> Node.EDotIdent -> withSpanUp a (st1 -> advance) ; else |-> st1 -> fail? ". の後には、構成子の名前を書きます(.Red)" } ;
+    (s = ".")? -> st1 -> peek -> { NameTok(c) |-> c -> Node.EDotIdent -> withSpanUp a (st1 -> advance) ; else |-> st1 -> fail ". の後には、構成子の名前を書きます(.Red)" } ;
     (s = "[")? -> st -> tryBox cx (() -> BoxKind.Bracket) ;
     (s = "<")? -> st1 -> accept ">"? -> {
       Up(st2) |-> <> -> Node.EList -> withSpanUp a st2 ;
@@ -376,7 +376,7 @@ tryAtomHead cx := _ -> st |-> st -> currentStart -> a |-> st -> advance -> st1 |
     } ;
     (s = "{")? -> st -> tryGuard cx ;
     (s = "(")? -> st1 -> tryParen (cx -> outList) a ;
-    else -> st -> fail? "式が必要です"
+    else -> st -> fail "式が必要です"
   }
 };
 
@@ -386,19 +386,19 @@ tryInterpol cx := _ -> st |-> st -> currentStart -> b |-> st -> advance -> st1 |
   FStrClose |-> (<> | st1) -> inU ;
   SymTok(s) |-> {
     (s = "{")? -> st1 -> symAt 0 "}"? -> {
-      Up |-> st1 -> fail? "f\"…\" の { } の中に式がありません" ;
+      Up |-> st1 -> fail "f\"…\" の { } の中に式がありません" ;
       Down |-> st1 -> tryEmbed (cx -> outList)
     } ;
-    else -> st -> fail? "f\"…\" の中が読めません"
+    else -> st -> fail "f\"…\" の中が読めません"
   } ;
-  else |-> st -> fail? "f\"…\" の中が読めません"
+  else |-> st -> fail "f\"…\" の中が読めません"
 };
 
 (* 埋め込みの { の後: 式 1 つと } *)
 tryEmbed cx := _ -> tryPipeline cx -> {
   Up(e | st) |-> st -> symAt 0 "}"? -> {
     Up |-> st -> advance -> tryInterpol cx -> { Up(ps | st2) |-> ((e | ps) -> (:) | st2) -> inU ; Down(m) |-> m -> inD } ;
-    Down |-> st -> fail? "f\"…\" の { } の中は、式 1 つです"
+    Down |-> st -> fail "f\"…\" の { } の中は、式 1 つです"
   } ;
   Down(m) |-> m -> inD
 };
@@ -456,7 +456,7 @@ tryClauses cx := _ -> st |-> st -> nameAt 0 "else"? -> {
     Up(c | st2) |-> c -> (sp | n) |-> n -> {
       ESensorCond(t) |-> st2 -> tryExpect "->" ->? tryPipeline cx -> {
         Up(b | st4) |-> st4 -> symAt 0 "}"? -> {
-          Up |-> st4 -> fail? "ガードの最後には else -> 式 が必要です" ;
+          Up |-> st4 -> fail "ガードの最後には else -> 式 が必要です" ;
           Down |-> st4 -> tryExpect ";" ->? tryClauses cx -> {
             Up(cs | fb | st5) |-> (((t | b) | cs) -> (:) | fb | st5) -> inU ;
             Down(m) |-> m -> inD
@@ -464,7 +464,7 @@ tryClauses cx := _ -> st |-> st -> nameAt 0 "else"? -> {
         } ;
         Down(m) |-> m -> inD
       } ;
-      else |-> st -> fail? "ガードは (条件)? -> 式 を並べ、最後に else -> 式 を置きます"
+      else |-> st -> fail "ガードは (条件)? -> 式 を並べ、最後に else -> 式 を置きます"
     } ;
     Down(m) |-> m -> inD
   }
@@ -500,7 +500,7 @@ tryBranch cx := _ -> st |-> st -> currentStart -> a |-> st -> tryExpect "{" ->? 
 tryArms cx := _ -> st |-> st -> nameAt 0 "else"? -> {
   Up |-> st -> advance -> tryExpect "|->" ->? tryPipeline cx -> {
     Up(b | st3) |-> st3 -> accept ";"? -> { Up(st4) |-> st4 -> symAt 0 "}"? ; Down(st4) |-> st4 -> inU } -> {
-      Down |-> st -> fail? "else は一番最後に置きます" ;
+      Down |-> st -> fail "else は一番最後に置きます" ;
       Up |-> st3 -> skipSym ";" -> tryExpect "}" -> { Up(st5) |-> (<> | b -> Opt.Present | st5) -> inU ; Down(m) |-> m -> inD }
     } ;
     Down(m) |-> m -> inD
@@ -639,18 +639,18 @@ tryTyAtom := _ -> st |-> st -> peek -> {
       Up(a | st2) |-> st2 -> accept "=>"? -> {
         Up(st3) |-> st3 -> tryTySum -> {
           Up(b | st4) |-> st4 -> accept "=>"? -> {
-            Up(st5) |-> st4 -> fail? "[ ] の中の => は 1 つだけです(流れてくるデータが 2 つ以上なら、束にします)" ;
+            Up(st5) |-> st4 -> fail "[ ] の中の => は 1 つだけです(流れてくるデータが 2 つ以上なら、束にします)" ;
             Down(st5) |-> st5 -> tryExpect "]" -> { Up(st6) |-> ((a | b) -> TypeExpr.TyData | st6) -> inU ; Down(m) |-> m -> inD }
           } ;
           Down(m) |-> m -> inD
         } ;
-        Down(st3) |-> st2 -> fail? "[ ] の中には、流れてくるデータ => 結果 を書きます"
+        Down(st3) |-> st2 -> fail "[ ] の中には、流れてくるデータ => 結果 を書きます"
       } ;
       Down(m) |-> m -> inD
     } ;
-    else -> st -> fail? "型が必要です"
+    else -> st -> fail "型が必要です"
   } ;
-  else |-> st -> fail? "型が必要です"
+  else |-> st -> fail "型が必要です"
 };
 
 (* ( a: 型 | 型 | … ) の中。成分が 1 つでラベルがなければ、括弧はまとめるだけ *)
@@ -730,7 +730,7 @@ rec trySigs := _ -> tryOneSig -> {
   Up(s | st) |-> st -> nameAt 0 "and"? -> {
     Up |-> st -> advance -> st2 |-> st2 -> sigAhead? -> {
       Up |-> st2 -> trySigs -> { Up(ss | st3) |-> ((s | ss) -> (:) | st3) -> inU ; Down(m) |-> m -> inD } ;
-      Down |-> st2 -> fail? "and の後には、仲間のシグネチャ(名前 : 型)を書きます"
+      Down |-> st2 -> fail "and の後には、仲間のシグネチャ(名前 : 型)を書きます"
     } ;
     Down |-> (<s> | st) -> inU
   } ;
@@ -785,7 +785,7 @@ tryDefDecl cx r := _ -> tryName -> {
   Up(n | st) |-> st -> names -> (ps | st2) |-> st2 -> tryExpect ":=" -> {
     Up(st3) |-> st3 -> tryPipeline cx -> {
       Up(b | st4) |-> st4 -> nameAt 0 "and"? -> {
-        Up |-> st4 -> fail? "呼び合う定義は、先に rec a : 型 and b : 型; と組を宣言してから、a := …; b := …; と 1 つずつ定義します" ;
+        Up |-> st4 -> fail "呼び合う定義は、先に rec a : 型 and b : 型; と組を宣言してから、a := …; b := …; と 1 つずつ定義します" ;
         Down |-> (<(n | r | ps | b) -> Decl.DDef> | st4) -> inU
       } ;
       Down(m) |-> m -> inD

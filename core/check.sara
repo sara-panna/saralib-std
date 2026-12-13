@@ -13,7 +13,7 @@
 
    形: 集めて、解く(2026-12-10)。
    - 集める(gather): 式を見て、型と、確かめること(Item)の列 <…> を返す。失敗しない。
-     見つかったこと(名前の型がわからない、など)も、その場所に Fail として並べる。
+     見つかったこと(名前の型がわからない、など)も、その場所に Found として並べる。
      型変数は、木の中で生まれた場所で名付けるので、数を数える必要がない。
    - 解く(solve?): 確かめることを、並んだ順に 1 つずつ見る。当てはめの表 Subst を次へ渡していくのは、ここだけ。
      最初に見つかったことを Down で返す。
@@ -135,7 +135,7 @@ type Coverage := NeedAll +| HasFallback;
 (* 確かめること。解くときに、並んだ順に見る *)
 type Item := Same ( left: Ty | right: Ty )                         (* 同じ型 *)
            +| Fits ( want: Ty | got: Ty )                          (* 受ける側の型に、式の型が入る *)
-           +| Fail Problem                                         (* 集めるときに見つかったこと *)
+           +| Found Problem                                         (* 集めるときに見つかったこと *)
            +| Pick ( index: Int | tuple: Ty | result: Ty )         (* 束の i 番目 *)
            +| Unpack ( count: Int | tuple: Ty | parts: Ty* )       (* 束を開く: 名前の数、束の型、成分の型 *)
            +| Call ( func: Ty | arg: Ty | result: Ty )             (* 呼ぶ *)
@@ -167,8 +167,8 @@ one1 := _ -> x |-> <x>;
 after : A* => A* => A*;
 after earlier := _ -> later |-> earlier ++ later;
 
-fail : Str => Item*;
-fail := _ -> Problem.Unknown -> Item.Fail -> one1;
+cantCheck : Str => Item*;
+cantCheck := _ -> Problem.Unknown -> Item.Found -> one1;
 
 
 (* 名前ごとの型変数(場所 p の 0、-1、-2、…) *)
@@ -188,7 +188,7 @@ gather sc p := _ -> {
     Up(t) |-> (t | <>) ;
     Down |-> ks -> lookup? x -> {
       Up(t) |-> (t -> instantiate 0 p | <>) ;
-      Down |-> (p -> varAt 0 | "var" -> fail)
+      Down |-> (p -> varAt 0 | "var" -> cantCheck)
     }
   } } ;
   CInt(n) |-> (intTy | <>) ;
@@ -225,11 +225,11 @@ gather sc p := _ -> {
     COpen(ys | v | k) |-> { ((ys -> count) = 0)? -> v -> {
         CVar(y) |-> { (y = x)? -> k -> gather (sc -> withLocal x unitTy) (p -> childAt 1) -> (tk | ik) |->
                         ((unitTy | tk) -> Ty.TFun | ik) ;
-                      else -> (p -> varAt 0 | "lam" -> fail) } ;
-        else |-> (p -> varAt 0 | "lam" -> fail)
+                      else -> (p -> varAt 0 | "lam" -> cantCheck) } ;
+        else |-> (p -> varAt 0 | "lam" -> cantCheck)
       } ;
-      else -> (p -> varAt 0 | "lam" -> fail) } ;
-    else |-> (p -> varAt 0 | "lam" -> fail)
+      else -> (p -> varAt 0 | "lam" -> cantCheck) } ;
+    else |-> (p -> varAt 0 | "lam" -> cantCheck)
   } ;
   CPrim(op | args) |-> op -> unaryOf -> {
     Up(want | res) |-> args -> only? -> {
@@ -298,9 +298,9 @@ switchArms sc ts i p := _ -> (:)? -> {
       Up(ct) |-> ct -> shapeOf sc -> {
         TFun(pt | res) |-> body -> gather (sc -> withLocal x pt) (q -> childAt 1) -> (tb | ib) |->
           ((res | sums) -> (:) | ress2 | (tb | bodies) -> (:) | is -> after ib) ;
-        else |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+        else |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> cantCheck))
       } ;
-      Down |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+      Down |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> cantCheck))
     }
   } ;
   Down |-> (<> | <> | <> | <>)
@@ -400,7 +400,7 @@ tryStep : Ctor* => Item => Subst => u'Subst +| d'Problem;
 tryStep cs item := _ -> st |-> item -> {
   Same(a | b) |-> st -> tryUnifyOr a b ;
   Fits(w | g) |-> st -> tryFits w g ;
-  Fail(pr) |-> pr -> problem ;
+  Found(pr) |-> pr -> problem ;
   Pick(i | tt | r) |-> tt -> follow st -> {
     TTup(l) |-> l -> nth i? -> { Up(x) |-> st -> tryUnifyOr r x ; Down |-> () -> Problem.ProjRange -> problem } ;
     TVar(n) |-> "proj" -> Problem.Unknown -> problem ;
