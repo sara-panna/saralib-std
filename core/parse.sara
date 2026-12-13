@@ -384,10 +384,7 @@ tryParenItems cx a := _ -> tryClosedBy "|" ")" (tryPipeline cx) ->? try (fn [ (e
 } ]);
 
 (* [ 本体 ] と fn [ 本体 ]。本体の頭は、入力を名前に受ける形でもよい *)
-tryBox cx kind := _ -> st |-> st -> currentStart -> a |-> kind -> { FnBracket |-> st -> advance ; Bracket |-> st } -> tryExpect "[" ->? try (fn [ st2 |-> cx -> outList -> cx2 |-> st2 -> recvAhead? -> { Up |-> st2 -> tryRecv cx2 ; Down |-> st2 -> tryPipeline cx2 } -> {
-  Up(b | st3) |-> st3 -> tryExpect "]" ->? try (fn [ st4 |-> kind -> { FnBracket |-> b -> Node.EFnBox ; Bracket |-> b -> Node.EBox } -> withSpanUp a st4 ]) ;
-  Down(m) |-> m -> inD
-} ]);
+tryBox cx kind := _ -> st |-> st -> currentStart -> a |-> kind -> { FnBracket |-> st -> advance ; Bracket |-> st } -> tryExpect "[" ->? try (fn [ st2 |-> cx -> outList -> cx2 |-> st2 -> recvAhead? -> { Up |-> st2 -> tryRecv cx2 ; Down |-> st2 -> tryPipeline cx2 } ->? try (fn [ (b | st3) |-> st3 -> tryExpect "]" ->? try (fn [ st4 |-> kind -> { FnBracket |-> b -> Node.EFnBox ; Bracket |-> b -> Node.EBox } -> withSpanUp a st4 ]) ]) ]);
 
 tryGuard cx := _ -> st |-> st -> currentStart -> a |-> st -> tryExpect "{" ->? tryClauses (cx -> outList) ->? try (fn [ (cs | fb | st2) |-> (cs | fb) -> Node.EBranchGuard -> withSpanUp a st2 ]);
 
@@ -407,10 +404,7 @@ tryClauses cx := _ -> st |-> st -> nameAt 0 "else"? -> {
 (* (h | t) |-> 本体、x |-> 本体、() |-> 本体 *)
 tryRecv cx := _ -> st |-> st -> currentStart -> a |-> st -> symAt 1 "|->"? -> {
   Up |-> st -> tryName ->? try (fn [ (x | st2) |-> st2 -> advance -> tryPipeline cx ->? try (fn [ (b | st3) |-> (<x> | b) -> Node.ERecv -> withSpanUp a st3 ]) ]) ;
-  Down |-> st -> tryExpect "(" ->? try (fn [ st2 |-> st2 -> accept ")"? -> { Up(st3) |-> (<> | st3) -> inU ; Down(st3) |-> st3 -> tryRecvList } -> {
-    Up(xs | st4) |-> st4 -> tryExpect "|->" ->? try (fn [ st5 |-> st5 -> tryPipeline cx ->? try (fn [ (b | st6) |-> (xs | b) -> Node.ERecv -> withSpanUp a st6 ]) ]) ;
-    Down(m) |-> m -> inD
-  } ])
+  Down |-> st -> tryExpect "(" ->? try (fn [ st2 |-> st2 -> accept ")"? -> { Up(st3) |-> (<> | st3) -> inU ; Down(st3) |-> st3 -> tryRecvList } ->? try (fn [ (xs | st4) |-> st4 -> tryExpect "|->" ->? try (fn [ st5 |-> st5 -> tryPipeline cx ->? try (fn [ (b | st6) |-> (xs | b) -> Node.ERecv -> withSpanUp a st6 ]) ]) ]) ])
 };
 
 tryRecvList := _ -> tryClosedBy "|" ")" tryName;
@@ -430,10 +424,7 @@ tryArms cx := _ -> st |-> st -> nameAt 0 "else"? -> {
       Up |-> (<> | () -> Opt.Absent | st5 -> advance) -> inU
     } ;
     Down(st5) |-> st5 -> tryExpect "}" ->? fn [ st6 |-> (<> | () -> Opt.Absent | st6) ]
-  } -> {
-    Up(xs | fb | st7) |-> (((p | b) | xs) -> (:) | fb | st7) -> inU ;
-    Down(m) |-> m -> inD
-  } ]) ])
+  } ->? fn [ (xs | fb | st7) |-> (((p | b) | xs) -> (:) | fb | st7) ] ]) ])
 };
 
 tryPattern cx := _ -> tryName ->? try (fn [ (n | st) |-> st -> symAt 0 "."? -> {
@@ -441,19 +432,16 @@ tryPattern cx := _ -> tryName ->? try (fn [ (n | st) |-> st -> symAt 0 "."? -> {
   Down |-> st -> tryPatRest cx n
 } ]);
 
-tryPatRest cx n := _ -> st |-> st -> accept "#"? -> { Up(s) |-> s -> tryName ; Down(s) |-> ("" | s) -> inU } -> {
-  Up(memo | st2) |-> st2 -> accept "("? -> {
-    Down(st3) |-> ((n | memo | () -> PatInner.PNone) -> Pat.Pat | st3) -> inU ;
-    Up(st3) |-> cx -> (l | ks) |-> st3 -> peek -> {
-      NameTok(c) |-> c -> any <in ks?, lanePrefix?>? -> { Up |-> st3 -> inU ; Down |-> st3 -> symAt 1 "."? } ;
-      else |-> st3 -> inD
-    } -> {
-      Up |-> st3 -> tryPattern cx ->? try (fn [ (q | st4) |-> st4 -> tryExpect ")" ->? fn [ st5 |-> ((n | memo | q -> PatInner.PSub) -> Pat.Pat | st5) ] ]) ;
-      Down |-> st3 -> tryPatNames ->? fn [ (xs | st4) |-> ((n | memo | xs -> PatInner.PNames) -> Pat.Pat | st4) ]
-    }
-  } ;
-  Down(m) |-> m -> inD
-};
+tryPatRest cx n := _ -> st |-> st -> accept "#"? -> { Up(s) |-> s -> tryName ; Down(s) |-> ("" | s) -> inU } ->? try (fn [ (memo | st2) |-> st2 -> accept "("? -> {
+  Down(st3) |-> ((n | memo | () -> PatInner.PNone) -> Pat.Pat | st3) -> inU ;
+  Up(st3) |-> cx -> (l | ks) |-> st3 -> peek -> {
+    NameTok(c) |-> c -> any <in ks?, lanePrefix?>? -> { Up |-> st3 -> inU ; Down |-> st3 -> symAt 1 "."? } ;
+    else |-> st3 -> inD
+  } -> {
+    Up |-> st3 -> tryPattern cx ->? try (fn [ (q | st4) |-> st4 -> tryExpect ")" ->? fn [ st5 |-> ((n | memo | q -> PatInner.PSub) -> Pat.Pat | st5) ] ]) ;
+    Down |-> st3 -> tryPatNames ->? fn [ (xs | st4) |-> ((n | memo | xs -> PatInner.PNames) -> Pat.Pat | st4) ]
+  }
+} ]);
 
 tryPatNames := _ -> tryRecvList;
 
@@ -499,10 +487,7 @@ tryTySum := _ -> trySepBy "+|" tryTyLane ->? fn [ (ts | st) |-> (ts -> mkSum | s
 tryTyLane := _ -> st |-> st -> peek -> {
   NameTok(w) |-> w -> splitLane? -> {
     Up(lane | rest) |-> st -> advance -> st2 |->
-      { (rest = "")? -> st2 -> tryTyPost ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } -> {
-        Up(x | st3) |-> ((lane | x) -> TypeExpr.TyLane | st3) -> inU ;
-        Down(m) |-> m -> inD
-      } ;
+      { (rest = "")? -> st2 -> tryTyPost ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } ->? fn [ (x | st3) |-> ((lane | x) -> TypeExpr.TyLane | st3) ] ;
     Down |-> st -> tryTyApp
   } ;
   else |-> st -> tryTyApp
@@ -627,17 +612,14 @@ sigName := _ -> (n | t) |-> n;
 tryVariant : Cursor => u'((Str | TypeExpr) | Cursor) +| d'ParseErr;
 tryVariant := _ -> tryName ->? try (fn [ (c | st) |-> st -> any <symAt 0 "+|"?, symAt 0 ";"?>? -> {
   Up |-> ((c | <> -> TypeExpr.TyTuple) | st) -> inU ;
-  Down |-> st -> symAt 0 "("? -> { Up |-> st -> tryTyPost ; Down |-> st -> tryTyApp } -> { Up(t | st2) |-> ((c | t) | st2) -> inU ; Down(m) |-> m -> inD }
+  Down |-> st -> symAt 0 "("? -> { Up |-> st -> tryTyPost ; Down |-> st -> tryTyApp } ->? fn [ (t | st2) |-> ((c | t) | st2) ]
 } ]);
 
 tryVariants : Cursor => u'(TypeExpr | Cursor) +| d'ParseErr;
 tryVariants := _ -> trySepBy "+|" tryVariant ->? fn [ (vs | st) |-> (vs -> TypeExpr.TySum | st) ];
 
 tryTypeDecl : Cursor => u'((Decl Span)* | Cursor) +| d'ParseErr;
-tryTypeDecl := _ -> advance -> tryName ->? try (fn [ (n | st) |-> st -> names -> (ps | st2) |-> st2 -> tryExpect ":=" ->? try (fn [ st3 |-> st3 -> symAt 0 "("? -> { Up |-> st3 -> tryTypeExpr ; Down |-> st3 -> tryVariants } -> {
-  Up(t | st4) |-> (<(n | ps | t) -> Decl.DType> | st4) -> inU ;
-  Down(m) |-> m -> inD
-} ]) ]);
+tryTypeDecl := _ -> advance -> tryName ->? try (fn [ (n | st) |-> st -> names -> (ps | st2) |-> st2 -> tryExpect ":=" ->? try (fn [ st3 |-> st3 -> symAt 0 "("? -> { Up |-> st3 -> tryTypeExpr ; Down |-> st3 -> tryVariants } ->? fn [ (t | st4) |-> (<(n | ps | t) -> Decl.DType> | st4) ] ]) ]);
 
 trySigDecls : Recursion => Cursor => u'((Decl Span)* | Cursor) +| d'ParseErr;
 trySigDecls r := _ -> st |-> st -> currentStart -> a |-> st -> trySigs ->? try (fn [ (ss | st2) |-> r -> {

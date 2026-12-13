@@ -145,20 +145,48 @@ type Item := Same ( left: Ty | right: Ty )                         (* 同じ型 
            +| Join ( arms: Ty* | result: Ty | up: Ty | down: Ty ); (* まとめる: 枝の型、結果、上、下 *)
 
 (* 見える名前: 局所の名前、定義の名前(シグネチャか、値から組み立てた型)、構成子の表、
-   それまでの定義で決まった当てはめ(集めるときに、型の形を見るために使う。書き換えない) *)
-type CheckScope := CheckScope ((Str | Ty)* | (Str | Ty)* | Ctor* | Subst);
+   それまでの定義で決まった当てはめ(集めるときに、型の形を見るために使う。書き換えない)、
+   名前に束縛した fn(2026-12-13) *)
+type CheckScope := CheckScope ((Str | Ty)* | (Str | Ty)* | Ctor* | Subst | (Str | Bound)*);
+
+(* 名前に束縛した fn(Let (%…, Lam …))。束縛したところの局所の名前、引数の名前、本体。
+   引数の型は、呼ぶところで外から決める。コンパイラが、枝の中の枝で続きを何か所からも呼ぶときに作る *)
+type Bound := Bound ((Str | Ty)* | Str | Core);
 
 withLocal : Str => Ty => CheckScope => CheckScope;
-withLocal x t := _ -> { CheckScope(ls | ks | cs | st) |-> ((x | t) -> consTo ls | ks | cs | st) -> CheckScope.CheckScope };
+withLocal x t := _ -> { CheckScope(ls | ks | cs | st | bs) |-> ((x | t) -> consTo ls | ks | cs | st | bs) -> CheckScope.CheckScope };
 
 withLocals : Str* => Ty* => CheckScope => CheckScope;
-withLocals xs ts := _ -> { CheckScope(ls | ks | cs | st) |-> ((xs -> zip ts) ++ ls | ks | cs | st) -> CheckScope.CheckScope };
+withLocals xs ts := _ -> { CheckScope(ls | ks | cs | st | bs) |-> ((xs -> zip ts) ++ ls | ks | cs | st | bs) -> CheckScope.CheckScope };
+
+(* fn を名前に束縛する *)
+withBound : Str => Str => Core => CheckScope => CheckScope;
+withBound x y b := _ -> { CheckScope(ls | ks | cs | st | bs) |->
+  (ls | ks | cs | st | ((x | (ls | y | b) -> Bound.Bound) -> consTo bs)) -> CheckScope.CheckScope };
+
+(* 局所の名前を、束縛したところのものにする *)
+atLocals : (Str | Ty)* => CheckScope => CheckScope;
+atLocals ls := _ -> { CheckScope(l0 | ks | cs | st | bs) |-> (ls | ks | cs | st | bs) -> CheckScope.CheckScope };
+
+(* 名前に束縛した fn か。局所の名前にあれば、そちらが先 *)
+bound? : Str => CheckScope => u'Bound +| d'();
+bound? x := _ -> { CheckScope(ls | ks | cs | st | bs) |-> ls -> lookup? x -> {
+  Up |-> () -> inD ;
+  Down |-> bs -> lookup? x
+} };
+
+(* コンパイラが作った名前(% で始まる)か *)
+madeName? : Str => u'Str +| d'Str;
+madeName? := _ -> x |-> x -> unconsScalar? -> {
+  Up(c | rest) |-> { (c = '%')? -> x -> inU ; else -> x -> inD } ;
+  Down |-> x -> inD
+};
 
 ctorsOf : CheckScope => Ctor*;
-ctorsOf := _ -> { CheckScope(ls | ks | cs | st) |-> cs };
+ctorsOf := _ -> { CheckScope(ls | ks | cs | st | bs) |-> cs };
 
 shapeOf : CheckScope => Ty => Ty;
-shapeOf sc := _ -> t |-> sc -> { CheckScope(ls | ks | cs | st) |-> t -> follow st };
+shapeOf sc := _ -> t |-> sc -> { CheckScope(ls | ks | cs | st | bs) |-> t -> follow st };
 
 one1 : A => A*;
 one1 := _ -> x |-> <x>;
@@ -181,26 +209,39 @@ and gatherAll : CheckScope => Int => Int* => Core* => (Ty* | Item*)
 and listEach : CheckScope => Ty => Int => Int* => Core* => Item*
 and switchArms : CheckScope => Ty => Int => Int* => Arm* => (Ty* | Ty* | Ty* | Item*)
 and guardArms : CheckScope => Int => Int* => GArm* => (Ty* | Item*)
-and bindOf : CheckScope => Test => Int* => Core* => (Ty | Item*);
+and bindOf : CheckScope => Test => Int* => Core* => (Ty | Item*)
+and gatherLet : CheckScope => Int* => (Str | Core | Core) => (Ty | Item*)
+and asLam : CheckScope => Int* => Core => u'(CheckScope | Str | Core | Item*) +| d'();
 
 gather sc p := _ -> {
-  CVar(x) |-> sc -> { CheckScope(ls | ks | cs | st) |-> ls -> lookup? x -> {
-    Up(t) |-> (t | <>) ;
-    Down |-> ks -> lookup? x -> {
-      Up(t) |-> (t -> instantiate 0 p | <>) ;
-      Down |-> (p -> varAt 0 | "var" -> cantCheck)
-    }
-  } } ;
+  CVar(x) |-> sc -> bound x? -> {
+    (* 名前に束縛した fn を、呼ばずに使う: fn そのものとして見る *)
+    Up(bd) |-> bd -> { Bound(ls | y | b) |-> (y | b) -> Core.CLam -> gather (sc -> atLocals ls) p } ;
+    Down |-> sc -> { CheckScope(ls | ks | cs | st | bs) |-> ls -> lookup? x -> {
+      Up(t) |-> (t | <>) ;
+      Down |-> ks -> lookup? x -> {
+        Up(t) |-> (t -> instantiate 0 p | <>) ;
+        Down |-> (p -> varAt 0 | "var" -> cantCheck)
+      }
+    } }
+  } ;
   CInt(n) |-> (intTy | <>) ;
   CStr(s) |-> (strTy | <>) ;
   CChar(c) |-> (charTy | <>) ;
-  CLet(x | v | k) |-> v -> gather sc (p -> childAt 1) -> (tv | iv) |->
-    k -> gather (sc -> withLocal x tv) (p -> childAt 2) -> (tk | ik) |-> (tk | ik -> after iv) ;
-  CApp(f | a) |-> f -> {
-    (* その場で呼ぶ fn: 引数の型が、fn の引数の型になる(let と同じ) *)
-    CLam(x | b) |-> a -> gather sc (p -> childAt 1) -> (ta | ia) |->
-      b -> gather (sc -> withLocal x ta) (p -> childAt 2) -> (tb | ib) |-> (tb | ib -> after ia) ;
-    else |-> f -> gather sc (p -> childAt 1) -> (tf | ifn) |-> tf -> shapeOf sc -> {
+  CLet(x | v | k) |-> v -> {
+    (* コンパイラが名前に束縛した fn は、呼ぶところで見る *)
+    CLam(y | b) |-> x -> madeName? -> {
+      Up |-> k -> gather (sc -> withBound x y b) (p -> childAt 2) ;
+      Down |-> (x | v | k) -> gatherLet sc p
+    } ;
+    else |-> (x | v | k) -> gatherLet sc p
+  } ;
+  CApp(f | a) |-> f -> asLam sc (p -> childAt 3) -> {
+    (* その場で呼ぶ fn: 引数の型が、fn の引数の型になる(let と同じ)。
+       名前に束縛した fn と、fn を返す fn を呼んだもの(f () a)も同じ *)
+    Up(sc2 | x | b | is) |-> a -> gather sc (p -> childAt 1) -> (ta | ia) |->
+      b -> gather (sc2 -> withLocal x ta) (p -> childAt 2) -> (tb | ib) |-> (tb | ib -> after (ia -> after is)) ;
+    Down |-> f -> gather sc (p -> childAt 1) -> (tf | ifn) |-> tf -> shapeOf sc -> {
       TFun(pa | r) |-> (r | a -> check sc pa (p -> childAt 2) -> after ifn) ;
       else |-> a -> gather sc (p -> childAt 2) -> (ta | ia) |-> p -> varAt 0 -> r |->
         (r | <(tf | ta | r) -> Item.Call> -> after ia -> after ifn)
@@ -262,6 +303,27 @@ gather sc p := _ -> {
     e -> gather sc (p -> childAt ((gs -> count) + 1)) -> (te | ie) |->
     (p -> varAt 0 | p -> varAt (0 - 1) | p -> varAt (0 - 2)) -> (r | up | down) |->
     (r | <(bodies -> after <te> | r | up | down) -> Item.Join> -> after ie -> after ib)
+};
+
+gatherLet sc p := _ -> (x | v | k) |-> v -> gather sc (p -> childAt 1) -> (tv | iv) |->
+  k -> gather (sc -> withLocal x tv) (p -> childAt 2) -> (tk | ik) |-> (tk | ik -> after iv);
+
+(* 呼ぶと fn [ x |-> b ] になるもの: fn そのもの、名前に束縛した fn、それを呼んで fn が返るもの。
+   本体を見る scope、引数の名前、本体、ここまでに確かめること *)
+asLam sc q := _ -> f |-> f -> {
+  CLam(x | b) |-> (sc | x | b | <>) -> inU ;
+  CVar(y) |-> sc -> bound y? -> {
+    Up(bd) |-> bd -> { Bound(ls | x | b) |-> (sc -> atLocals ls | x | b | <>) -> inU } ;
+    Down |-> () -> inD
+  } ;
+  CApp(g | a) |-> g -> asLam sc (q -> childAt 2) -> {
+    Up(sc2 | x | b | is) |-> b -> {
+      CLam(x2 | b2) |-> a -> gather sc (q -> childAt 1) -> (ta | ia) |-> (sc2 -> withLocal x ta | x2 | b2 | ia -> after is) -> inU ;
+      else |-> () -> inD
+    } ;
+    Down |-> () -> inD
+  } ;
+  else |-> () -> inD
 };
 
 (* 期待する型 want に合わせて見る。fn は、引数の型を外から決める *)
@@ -451,7 +513,7 @@ failAt : Str => Problem => u'Known +| d'Failure;
 failAt x := _ -> p |-> (x | p) -> Failure.Failure -> inD;
 
 topScope : Ctor* => (Str | Ty)* => Subst => CheckScope;
-topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> CheckScope.CheckScope;
+topScope cs ks := _ -> st |-> (<> | ks | cs | st | <>) -> CheckScope.CheckScope;
 
 tryCheckDef : Ctor* => (Str | Ty)* => Grouped => Str => Core => Known => u'Known +| d'Failure;
 tryCheckDef cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup? x -> {
