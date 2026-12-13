@@ -402,7 +402,7 @@ step? cs item := _ -> st |-> item -> {
   Fits(w | g) |-> st -> fits? w g ;
   Fail(pr) |-> pr -> problem ;
   Pick(i | tt | r) |-> tt -> follow st -> {
-    TTup(l) |-> l -> nth? i -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
+    TTup(l) |-> l -> nth i? -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
     TVar(n) |-> "proj" -> Problem.Unknown -> problem ;
     else |-> () -> Problem.Mismatch -> problem
   } ;

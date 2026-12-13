@@ -55,7 +55,7 @@ numeric? := _ -> oneOf numeric?;
 
 nth? : Int => A* => u'A +| d'Missing;
 rec nth? i := _ -> (:)? -> {
-  Up(h | t) |-> { (i = 1)? -> h -> inU ; else -> t -> nth? (i - 1) } ;
+  Up(h | t) |-> { (i = 1)? -> h -> inU ; else -> t -> nth (i - 1)? } ;
   Down |-> () -> Missing.Missing -> inD
 };
 
@@ -202,7 +202,7 @@ sameKey? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -
     TCon(m | ys) |-> { (n = m)? -> ys -> sameKeys st xs? -> answerWith b ; else -> b -> inD } ;
     else |-> b -> inD
   } ;
-  TList(p) |-> y -> { TList(q) |-> q -> sameKey? st p -> answerWith b ; else |-> b -> inD } ;
+  TList(p) |-> y -> { TList(q) |-> q -> sameKey st p? -> answerWith b ; else |-> b -> inD } ;
   TFun(p | q) |-> y -> { TFun(r | s) |-> <r, s> -> sameKeys st <p, q>? -> answerWith b ; else |-> b -> inD } ;
   TSum(p | q) |-> y -> { TSum(r | s) |-> <r, s> -> sameKeys st <p, q>? -> answerWith b ; else |-> b -> inD } ;
   TTup(xs) |-> y -> { TTup(ys) |-> ys -> sameKeys st xs? -> answerWith b ; else |-> b -> inD } ;
@@ -213,7 +213,7 @@ sameKeys? st xs := _ -> ys |-> {
   ((xs -> count) = (ys -> count))? -> ys -> zip xs -> throughAll (pairSame st?)? -> answerWith ys ;
   else -> ys -> inD
 };
-pairSame? st := _ -> (y | x) |-> y -> sameKey? st x;
+pairSame? st := _ -> (y | x) |-> y -> sameKey st x?;
 
 (* 並べる順の頭の名前 *)
 headName : Subst => Ty => Str;
@@ -240,7 +240,7 @@ rec sortLane st := _ -> (:)? -> { Up(h | t) |-> t -> sortLane st -> insertBy st 
 
 (* 同じ型は 1 つにまとめる(前のほうを残す) *)
 dropSame : Subst => Ty => Ty* => Ty*;
-dropSame st x := _ -> drop (sameKey? st x);
+dropSame st x := _ -> drop (sameKey st x?);
 dedup : Subst => Ty* => Ty*;
 rec dedup st := _ -> (:)? -> { Up(h | t) |-> (h | t -> dropSame st h -> dedup st) -> (:) ; Down |-> <> };
 
@@ -258,7 +258,7 @@ mkLane st := _ -> flatLanes st -> dedup st -> sortLane st -> l |-> l -> (:)? -> 
 headSame? : Subst => Ty => Ty => u'Ty +| d'Ty;
 headSame? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -> {
   TCon(n | xs) |-> y -> { TCon(m | ys) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
-  else |-> y -> sameKey? st x -> answerWith b
+  else |-> y -> sameKey st x? -> answerWith b
 };
 laneFitsEach? : Ty* => Ty* => Subst => u'Subst +| d'Problem;
 rec laneFitsEach? ws gs := _ -> st |-> gs -> (:)? -> {
