@@ -148,7 +148,7 @@ writeTypeSide := _ -> t |-> t -> { TyFun(p) |-> t -> writeType -> paren ; TyData
 writeTypeItem := _ -> (l | t) |-> { (l = "")? -> t -> writeType ; else -> <l, ": ", t -> writeType> -> concat };
 
 (* u'X、d'X と、構成子 C 中身 *)
-writeVariant := _ -> (n | t) |-> n -> any? <startsWith? "u'", startsWith? "d'"> -> {
+writeVariant := _ -> (n | t) |-> n -> any <startsWith "u'"?, startsWith "d'"?>? -> {
   Up |-> <n, t -> writeTypeAtom> -> concat ;
   Down |-> t -> { TyTuple(xs) |-> { (xs = <>)? -> n ; else -> <n, " ", t -> writeTypeAtom> -> concat } ; else |-> <n, " ", t -> writeTypeAtom> -> concat }
 };

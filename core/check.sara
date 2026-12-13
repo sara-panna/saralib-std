@@ -63,12 +63,12 @@ armIs? s t := _ -> a |-> a -> { Arm(s2 | t2 | x | body) |-> { ((s | t) = (s2 | t
 
 (* 和 s のタグ t を受ける枝があれば上(t を運ぶ) *)
 hasArm? : Arm* => Int => Int => u'Int +| d'Int;
-hasArm? arms s := _ -> t |-> arms -> find? (armIs? s t) -> answerWith t;
+hasArm? arms s := _ -> t |-> arms -> find (armIs s t?)? -> answerWith t;
 
 gapOfSum : Arm* => Str => Ctor* => Uncovered;
 rec gapOfSum arms name := _ -> (:)? -> {
   Up(c | rest) |-> c -> { Ctor(s | t | sn | cn | sch) |->
-    { (sn = name)? -> t -> hasArm? arms s -> { Up |-> rest -> gapOfSum arms name ; Down |-> cn -> Uncovered.GapAt } ;
+    { (sn = name)? -> t -> hasArm arms s? -> { Up |-> rest -> gapOfSum arms name ; Down |-> cn -> Uncovered.GapAt } ;
       else -> rest -> gapOfSum arms name } } ;
   Down |-> () -> Uncovered.NoGap
 };
@@ -85,9 +85,9 @@ rec gapOfLane arms cs st := _ -> (:)? -> {
 (* 最初の和(標準の二択)の番号は 1。上はタグ 1、下はタグ 2 *)
 missingArms : Ctor* => Arm* => Subst => Ty => Uncovered;
 missingArms cs arms st := _ -> follow st -> {
-  TSum(u | d) |-> 1 -> hasArm? arms 1 -> {
+  TSum(u | d) |-> 1 -> hasArm arms 1? -> {
     Down |-> cs -> nameOf 1 1 -> Uncovered.GapAt ;
-    Up |-> 2 -> hasArm? arms 1 -> { Down |-> cs -> nameOf 1 2 -> Uncovered.GapAt ; Up |-> () -> Uncovered.NoGap }
+    Up |-> 2 -> hasArm arms 1? -> { Down |-> cs -> nameOf 1 2 -> Uncovered.GapAt ; Up |-> () -> Uncovered.NoGap }
   } ;
   TCon(n | xs) |-> cs -> gapOfSum arms n ;
   TLane(l) |-> l -> gapOfLane arms cs st ;
@@ -98,7 +98,7 @@ missingArms cs arms st := _ -> follow st -> {
 hasFun? : Subst => Ty => u'Ty +| d'Ty;
 rec hasFun? st := _ -> t |-> t -> follow st -> p |-> p -> {
   TFun(a | b) |-> t -> inU ;
-  else |-> p -> kidsOf -> find? (hasFun? st) -> answerWith t
+  else |-> p -> kidsOf -> find (hasFun st?)? -> answerWith t
 };
 
 sumIs? : Int => Arm => u'Arm +| d'Arm;
@@ -107,7 +107,7 @@ sumIs? s := _ -> a |-> a -> { Arm(s2 | t | x | body) |-> { (s = s2)? -> a -> inU
 (* 枝の和の番号が 1 つだけなら上 *)
 oneSum? : Arm* => u'Arm* +| d'Arm*;
 oneSum? := _ -> as |-> as -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> throughAll? (sumIs? s) -> answerWith as } ;
+  Up(a | rest) |-> a -> { Arm(s | t | x | body) |-> rest -> throughAll (sumIs s?)? -> answerWith as } ;
   Down |-> as -> inD
 };
 
@@ -359,7 +359,7 @@ fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
 alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
 rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
-  Up(res | rest) |-> <ts, res> -> throughAll? (twoRail? st) -> {
+  Up(res | rest) |-> <ts, res> -> throughAll (twoRail st?)? -> {
     Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
     Down |-> st -> alignSums? ts rest
   } ;
@@ -381,7 +381,7 @@ compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
   Up(s2) |-> ta -> follow s2 -> pa |-> pa -> {
     TVar(n) |-> "compare" -> Problem.Unknown -> problem ;
     else |-> t -> {
-      Eq |-> pa -> hasFun? s2 -> { Up |-> () -> Problem.CompareFunction -> problem ; Down |-> s2 -> inU } ;
+      Eq |-> pa -> hasFun s2? -> { Up |-> () -> Problem.CompareFunction -> problem ; Down |-> s2 -> inU } ;
       Lt |-> pa -> {
         TCon(n | xs) |-> n -> numeric? -> {
           Up |-> s2 -> inU ;
@@ -459,7 +459,7 @@ checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st ->
     Up(s1) |-> (ks | s1 | d + 1) -> Known.Known -> inU ;
     Down(p) |-> p -> failAt x
   } ;
-  Down |-> c -> needsSig? inRec -> {
+  Down |-> c -> needsSig inRec? -> {
     Up |-> () -> Problem.NeedSignature -> failAt x ;
     Down |-> c -> gather sc at -> (t | is) |-> st -> solve? cs is -> {
       Up(s1) |-> (((x | t) -> consTo ks) | s1 | d + 1) -> Known.Known -> inU ;
@@ -471,7 +471,7 @@ checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st ->
 rec checkDefs? : Ctor* => (Str | Ty)* => Grouped => Known => Def* => u'Known +| d'Failure
 and checkDefsFrom? : Ctor* => (Str | Ty)* => Grouped => Def* => Known => u'Known +| d'Failure;
 checkDefs? cs sigs inRec kn := _ -> (:)? -> {
-  Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> checkDef? cs sigs inRec x c ->? checkDefsFrom? cs sigs inRec rest } ;
+  Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> checkDef? cs sigs inRec x c ->? checkDefsFrom cs sigs inRec rest? } ;
   Down |-> kn -> inU
 };
 checkDefsFrom? cs sigs inRec rest := _ -> kn |-> rest -> checkDefs? cs sigs inRec kn;
@@ -480,8 +480,8 @@ rec checkGroups? : Ctor* => (Str | Ty)* => Known => Group* => u'Known +| d'Failu
 and checkGroupsFrom? : Ctor* => (Str | Ty)* => Group* => Known => u'Known +| d'Failure;
 checkGroups? cs sigs kn := _ -> (:)? -> {
   Up(g | rest) |-> g -> {
-    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.Alone) kn ->? checkGroupsFrom? cs sigs rest ;
-    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.InRecGroup) kn ->? checkGroupsFrom? cs sigs rest
+    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.Alone) kn ->? checkGroupsFrom cs sigs rest? ;
+    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.InRecGroup) kn ->? checkGroupsFrom cs sigs rest?
   } ;
   Down |-> kn -> inU
 };
