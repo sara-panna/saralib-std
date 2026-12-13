@@ -236,7 +236,7 @@ tryNamed cx n := _ -> ts |-> cx -> { TyCx(vs | als | sums) |->
       Up(a | r1) |-> r1 -> (:)? -> { Up(b | r2) |-> (a | b) -> Ty.TSum -> inU ; Down |-> "二択 には、型を 2 つ渡します" -> inD } ;
       Down |-> "二択 には、型を 2 つ渡します" -> inD
     } ;
-    else -> n -> oneOf vs? -> {
+    else -> n -> in vs? -> {
       Up |-> n -> Ty.TGen -> inU ;
       Down |-> als -> findAlias n? -> {
         Up(al) |-> al -> { Alias(m | ps | body) |-> body -> tryTyOf ((ps | als | sums) -> TyCx.TyCx) -> {
@@ -435,10 +435,10 @@ calleeOk? := _ -> r |-> r -> calleeName -> {
 };
 
 arithOp? : Str => u'Str +| d'Str;
-arithOp? := _ -> oneOf <"+", "-", "*", "/", "mod">?;
+arithOp? := _ -> in <"+", "-", "*", "/", "mod">?;
 
 cmpOp? : Str => u'Str +| d'Str;
-cmpOp? := _ -> oneOf <"=", "<", ">">?;
+cmpOp? := _ -> in <"=", "<", ">">?;
 
 (* 期待する型: 決まっていない(Free)か、決まっている(Expect) *)
 type Want := Free +| Expect Ty;
@@ -604,7 +604,7 @@ sumsOf : Ctor* => Str*;
 sumsOf := _ -> map sumNameOf;
 
 keepIn : Str* => Str* => Str*;
-keepIn ys := _ -> keep (oneOf ys?);
+keepIn ys := _ -> keep (in ys?);
 
 narrowSums : TyEnv => (Pat | Str*) => Str*;
 narrowSums env := _ -> (pt | acc) |-> pt -> unLane -> patCandidates env -> sumsOf -> keepIn acc;
@@ -675,7 +675,7 @@ headIs? k := _ -> path |-> path -> (:)? -> { Up(h | t) |-> h -> same k? -> answe
 headsOf : (Int | Int)** => (Int | Int)*;
 rec headsOf := _ -> (:)? -> {
   Up(path | rest) |-> rest -> headsOf -> hs |-> path -> (:)? -> {
-    Up(h | t) |-> h -> oneOf hs? -> { Up |-> hs ; Down |-> (h | hs) -> (:) } ;
+    Up(h | t) |-> h -> in hs? -> { Up |-> hs ; Down |-> (h | hs) -> (:) } ;
     Down |-> hs
   } ;
   Down |-> <>
@@ -697,7 +697,7 @@ ctorInSum? s := _ -> c |-> c -> keyOf -> sumIdOf -> same s? -> answerWith c;
 tagsOfSum s := _ -> keep (ctorInSum s?) -> map keyOf;
 
 distinctInts : Int* => Int*;
-rec distinctInts := _ -> (:)? -> { Up(h | t) |-> t -> distinctInts -> r |-> h -> oneOf r? -> { Up |-> r ; Down |-> (h | r) -> (:) } ; Down |-> <> };
+rec distinctInts := _ -> (:)? -> { Up(h | t) |-> t -> distinctInts -> r |-> h -> in r? -> { Up |-> r ; Down |-> (h | r) -> (:) } ; Down |-> <> };
 
 (* 和 1(上と下の 2 レール)の構成子なら Up *)
 down1? : (Int | Int) => u'(Int | Int) +| d'(Int | Int);
@@ -705,7 +705,7 @@ down1? := _ -> k |-> k -> sumIdOf -> same 1? -> answerWith k;
 
 (* 和 s の構成子が、全部 heads にあるか *)
 tryMissingIn : Ctor* => (Int | Int)* => Int => Int => u'() +| d'TypeErr;
-tryMissingIn cs heads at := _ -> s |-> cs -> tagsOfSum s -> drop (oneOf heads?) -> (:)? -> {
+tryMissingIn cs heads at := _ -> s |-> cs -> tagsOfSum s -> drop (in heads?) -> (:)? -> {
   Up(k | r) |-> f"{k -> keyName cs} の枝がありません" -> errAt at ;
   Down |-> () -> inU
 };
@@ -1190,7 +1190,7 @@ rec fillIn st := _ -> follow st -> {
 (* type の宣言の中身が、構成子を並べた和か(u'A +| d'B の別名ではなく) *)
 ctorBody? : TypeExpr => u'TypeExpr +| d'TypeExpr;
 ctorBody? := _ -> te |-> te -> {
-  TySum(xs) |-> xs -> (:)? -> { Up(h | t) |-> h -> (n | x) |-> n -> oneOf <"u'", "d'">? -> flip -> answerWith te ; Down |-> te -> inD } ;
+  TySum(xs) |-> xs -> (:)? -> { Up(h | t) |-> h -> (n | x) |-> n -> in <"u'", "d'">? -> flip -> answerWith te ; Down |-> te -> inD } ;
   else |-> te -> inD
 };
 

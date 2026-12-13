@@ -1,7 +1,7 @@
 (* std.list: リストと「ない」の型。std だけに依存する(core を知らない)。
 
    仕様(sara-lang の types-and-stdlib.md)に名前と形があるもの:
-     Opt、Res、Index、keep、drop、partition、oneOf?、any?、all?、at?
+     Opt、Res、Index、keep、drop、partition、in?、any?、all?、at?
    仕様にないもの(Core の正本と sara2core が使うので足した。名前は案):
      length、reverse、find?、noneOf?、throughAll?、same?、flip、answerWith、lookup?、zip、splitAt、only?、pair?
 
@@ -50,15 +50,15 @@ rec find? p := _ -> (:)? -> {
 };
 
 (* x が xs の中にあれば上、なければ下。どちらも x を運ぶ *)
-oneOf? : A* => A => u'A +| d'A;
-rec oneOf? xs := _ -> x |-> xs -> (:)? -> {
-  Up(h | t) |-> { (h = x)? -> x -> inU ; else -> x -> oneOf t? } ;
+in? : A* => A => u'A +| d'A;
+rec in? xs := _ -> x |-> xs -> (:)? -> {
+  Up(h | t) |-> { (h = x)? -> x -> inU ; else -> x -> in t? } ;
   Down |-> x -> inD
 };
 
 (* x が xs のどれでもなければ上 *)
 noneOf? : A* => A => u'A +| d'A;
-noneOf? xs := _ -> x |-> x -> oneOf xs? -> { Up |-> x -> inD ; Down |-> x -> inU };
+noneOf? xs := _ -> x |-> x -> in xs? -> { Up |-> x -> inD ; Down |-> x -> inU };
 
 (* センサーの列を、1 つの値に全部かける。全部が上なら上 *)
 all? : (A => u'A +| d'A)* => A => u'A +| d'A;

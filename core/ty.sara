@@ -50,7 +50,7 @@ count : A* => Int;
 rec count := _ -> (:)? -> { Up(h | t) |-> (t -> count) + 1 ; Down |-> 0 };
 
 numeric? : Str => u'Str +| d'Str;
-numeric? := _ -> oneOf numeric?;
+numeric? := _ -> in numeric?;
 
 
 nth? : Int => A* => u'A +| d'Missing;
