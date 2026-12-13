@@ -76,7 +76,7 @@ tryNameOk s at := _ -> x |-> x -> ctorish s? -> {
 
 rec tryNamesOk : Seen => Int => Str* => u'() +| d'SyntaxErr;
 rec tryNamesOk s at := _ -> (:)? -> {
-  Up(x | rest) |-> x -> tryNameOk s at -> { Up |-> rest -> tryNamesOk s at ; Down(e) |-> e -> inD } ;
+  Up(x | rest) |-> x -> tryNameOk s at ->? try (fn [ rest -> tryNamesOk s at ]) ;
   Down |-> () -> inU
 };
 
@@ -192,7 +192,7 @@ tryMarkQ s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
 
 (* 確かめた結果が上なら x を上に *)
 okThen : A => u'() +| d'SyntaxErr => u'A +| d'SyntaxErr;
-okThen x := _ -> { Up |-> x -> inU ; Down(m) |-> m -> inD };
+okThen x := _ ->? fn [ x ];
 
 (* 木をそのまま返す(区間 sp の節 n) *)
 back : Span => Node Span => u'(Expr Span) +| d'SyntaxErr;
@@ -210,67 +210,43 @@ tryWalk s ls := _ -> tryMarkQ s ls ->? tryWalkNode s ls;
 
 tryWalkNode s ls := _ -> e |-> e -> exprAt -> at |-> e -> (sp | n) |-> n -> {
   EVar(x) |-> x -> tryUseOk s ls at -> okThen e ;
-  EProj(i | t) |-> t -> tryWalk s ls -> { Up(t2) |-> (i | t2) -> Node.EProj -> back sp ; Down(m) |-> m -> inD } ;
+  EProj(i | t) |-> t -> tryWalk s ls ->? try (fn [ t2 |-> (i | t2) -> Node.EProj -> back sp ]) ;
   EApp(f | a) |-> f -> askCall s ls a? -> {
-    Up |-> a -> tryWalk s ls -> { Up(a2) |-> (f | a2) -> Node.EApp -> back sp ; Down(m) |-> m -> inD } ;
-    Down |-> (f | a) -> tryWalk2 s ls -> { Up(fa) |-> fa -> Node.EApp -> back sp ; Down(m) |-> m -> inD }
+    Up |-> a -> tryWalk s ls ->? try (fn [ a2 |-> (f | a2) -> Node.EApp -> back sp ]) ;
+    Down |-> (f | a) -> tryWalk2 s ls ->? try (fn [ fa |-> fa -> Node.EApp -> back sp ])
   } ;
-  ETuple(xs) |-> xs -> tryWalkAll s ls -> { Up(ys) |-> ys -> Node.ETuple -> back sp ; Down(m) |-> m -> inD } ;
-  EList(xs) |-> xs -> tryWalkAll s ls -> { Up(ys) |-> ys -> Node.EList -> back sp ; Down(m) |-> m -> inD } ;
-  EInterpol(xs) |-> xs -> tryWalkAll s ls -> { Up(ys) |-> ys -> Node.EInterpol -> back sp ; Down(m) |-> m -> inD } ;
-  EBox(b) |-> b -> tryWalk s ls -> { Up(b2) |-> b2 -> Node.EBox -> back sp ; Down(m) |-> m -> inD } ;
-  ESensorCond(c) |-> c -> tryWalk s ls -> { Up(c2) |-> c2 -> Node.ESensorCond -> back sp ; Down(m) |-> m -> inD } ;
-  EBranchGuard(gs | fb) |-> gs -> tryWalkGuards s ls -> {
-    Up(gs2) |-> fb -> tryWalk s ls -> { Up(fb2) |-> (gs2 | fb2) -> Node.EBranchGuard -> back sp ; Down(m) |-> m -> inD } ;
-    Down(m) |-> m -> inD
-  } ;
-  EOp(o | l | r) |-> (l | r) -> tryWalk2 s ls -> { Up(lr) |-> lr -> (l2 | r2) |-> (o | l2 | r2) -> Node.EOp -> back sp ; Down(m) |-> m -> inD } ;
-  EPipe(l | r) |-> (l | r) -> tryWalk2 s ls -> { Up(lr) |-> lr -> Node.EPipe -> back sp ; Down(m) |-> m -> inD } ;
-  ETry(l | r) |-> (l | r) -> tryWalk2 s ls -> { Up(lr) |-> lr -> Node.ETry -> back sp ; Down(m) |-> m -> inD } ;
-  ERecv(xs | b) |-> xs -> tryNamesOk s at -> {
-    Up |-> b -> tryWalk s (xs ++ ls) -> { Up(b2) |-> (xs | b2) -> Node.ERecv -> back sp ; Down(m) |-> m -> inD } ;
-    Down(m) |-> m -> inD
-  } ;
-  EFnBox(b) |-> b -> tryWalk s ls -> { Up(b2) |-> b2 -> Node.EFnBox -> back sp ; Down(m) |-> m -> inD } ;
-  EBranch(as | fb) |-> as -> tryWalkArms s ls -> {
-    Up(as2) |-> fb -> {
-      Present(b) |-> b -> tryWalk s ls -> { Up(b2) |-> (as2 | b2 -> Opt.Present) -> Node.EBranch -> back sp ; Down(m) |-> m -> inD } ;
-      Absent |-> (as2 | fb) -> Node.EBranch -> back sp
-    } ;
-    Down(m) |-> m -> inD
-  } ;
+  ETuple(xs) |-> xs -> tryWalkAll s ls ->? try (fn [ ys |-> ys -> Node.ETuple -> back sp ]) ;
+  EList(xs) |-> xs -> tryWalkAll s ls ->? try (fn [ ys |-> ys -> Node.EList -> back sp ]) ;
+  EInterpol(xs) |-> xs -> tryWalkAll s ls ->? try (fn [ ys |-> ys -> Node.EInterpol -> back sp ]) ;
+  EBox(b) |-> b -> tryWalk s ls ->? try (fn [ b2 |-> b2 -> Node.EBox -> back sp ]) ;
+  ESensorCond(c) |-> c -> tryWalk s ls ->? try (fn [ c2 |-> c2 -> Node.ESensorCond -> back sp ]) ;
+  EBranchGuard(gs | fb) |-> gs -> tryWalkGuards s ls ->? try (fn [ gs2 |-> fb -> tryWalk s ls ->? try (fn [ fb2 |-> (gs2 | fb2) -> Node.EBranchGuard -> back sp ]) ]) ;
+  EOp(o | l | r) |-> (l | r) -> tryWalk2 s ls ->? try (fn [ lr |-> lr -> (l2 | r2) |-> (o | l2 | r2) -> Node.EOp -> back sp ]) ;
+  EPipe(l | r) |-> (l | r) -> tryWalk2 s ls ->? try (fn [ lr |-> lr -> Node.EPipe -> back sp ]) ;
+  ETry(l | r) |-> (l | r) -> tryWalk2 s ls ->? try (fn [ lr |-> lr -> Node.ETry -> back sp ]) ;
+  ERecv(xs | b) |-> xs -> tryNamesOk s at ->? try (fn [ b -> tryWalk s (xs ++ ls) ->? try (fn [ b2 |-> (xs | b2) -> Node.ERecv -> back sp ]) ]) ;
+  EFnBox(b) |-> b -> tryWalk s ls ->? try (fn [ b2 |-> b2 -> Node.EFnBox -> back sp ]) ;
+  EBranch(as | fb) |-> as -> tryWalkArms s ls ->? try (fn [ as2 |-> fb -> {
+    Present(b) |-> b -> tryWalk s ls ->? try (fn [ b2 |-> (as2 | b2 -> Opt.Present) -> Node.EBranch -> back sp ]) ;
+    Absent |-> (as2 | fb) -> Node.EBranch -> back sp
+  } ]) ;
   else |-> e -> inU
 };
 
-tryWalk2 s ls := _ -> (l | r) |-> l -> tryWalk s ls -> {
-  Up(l2) |-> r -> tryWalk s ls -> { Up(r2) |-> (l2 | r2) -> inU ; Down(m) |-> m -> inD } ;
-  Down(m) |-> m -> inD
-};
+tryWalk2 s ls := _ -> (l | r) |-> l -> tryWalk s ls ->? try (fn [ l2 |-> r -> tryWalk s ls ->? fn [ r2 |-> (l2 | r2) ] ]);
 
 tryWalkAll s ls := _ -> (:)? -> {
-  Up(e | rest) |-> e -> tryWalk s ls -> {
-    Up(e2) |-> rest -> tryWalkAll s ls -> { Up(r2) |-> (e2 | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
-    Down(m) |-> m -> inD
-  } ;
+  Up(e | rest) |-> e -> tryWalk s ls ->? try (fn [ e2 |-> rest -> tryWalkAll s ls ->? fn [ r2 |-> (e2 | r2) -> (:) ] ]) ;
   Down |-> <> -> inU
 };
 
 tryWalkArms s ls := _ -> (:)? -> {
-  Up(a | rest) |-> a -> (p | b) |-> b -> exprAt -> at |-> p -> patNames -> xs |-> xs -> tryNamesOk s at -> {
-    Up |-> b -> tryWalk s (xs ++ ls) -> {
-      Up(b2) |-> rest -> tryWalkArms s ls -> { Up(r2) |-> ((p | b2) | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
-      Down(m) |-> m -> inD
-    } ;
-    Down(m) |-> m -> inD
-  } ;
+  Up(a | rest) |-> a -> (p | b) |-> b -> exprAt -> at |-> p -> patNames -> xs |-> xs -> tryNamesOk s at ->? try (fn [ b -> tryWalk s (xs ++ ls) ->? try (fn [ b2 |-> rest -> tryWalkArms s ls ->? fn [ r2 |-> ((p | b2) | r2) -> (:) ] ]) ]) ;
   Down |-> <> -> inU
 };
 
 tryWalkGuards s ls := _ -> (:)? -> {
-  Up(g | rest) |-> g -> tryWalk2 s ls -> {
-    Up(g2) |-> rest -> tryWalkGuards s ls -> { Up(r2) |-> (g2 | r2) -> (:) -> inU ; Down(m) |-> m -> inD } ;
-    Down(m) |-> m -> inD
-  } ;
+  Up(g | rest) |-> g -> tryWalk2 s ls ->? try (fn [ g2 |-> rest -> tryWalkGuards s ls ->? fn [ r2 |-> (g2 | r2) -> (:) ] ]) ;
   Down |-> <> -> inU
 };
 
@@ -310,7 +286,7 @@ tryTidyType : Str => TypeExpr => Seen => u'Seen +| d'SyntaxErr;
 tryTidyType n body := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
   Up(c | more) |-> n -> in (s -> seenSums)? -> {
     Up |-> f"{n} は定義済みの型です" -> oops 0 ;
-    Down |-> cs -> tryCtorsOk s <> -> { Up |-> s -> addSum n -> addCtors cs -> inU ; Down(m) |-> m -> inD }
+    Down |-> cs -> tryCtorsOk s <> ->? fn [ s -> addSum n -> addCtors cs ]
   } ;
   Down |-> s -> inU
 };
@@ -336,27 +312,21 @@ tryTidyDef : Str => Recursion => Str* => Expr Span => Seen => u'(Seen | Expr Spa
 tryTidyDef n r ps body := _ -> s |-> body -> exprAt -> at |-> body -> nickDef ps? -> {
   Up |-> n -> ctorish s? -> {
     Up |-> f"{n} は定義済みの構成子です" -> oops at ;
-    Down |-> body -> tryWalk s <> -> { Up(b2) |-> (s -> addNick n -> defined <n> | b2) -> inU ; Down(m) |-> m -> inD }
+    Down |-> body -> tryWalk s <> ->? fn [ b2 |-> (s -> addNick n -> defined <n> | b2) ]
   } ;
-  Down |-> (n | ps) -> (:) -> tryNamesOk s at -> {
-    Up |-> n -> in (s -> seenScope)? -> {
-      Up |-> f"{n} は定義済みです" -> oops at ;
-      Down |-> s -> seenGroups -> find (hasMember n?)? -> {
-        Up(g) |-> g -> (ms | got) |-> r -> {
-          Recursive |-> f"{n} は rec の組で宣言してあります。定義には rec を付けません" -> oops at ;
-          NotRecursive |-> n -> in got? -> {
-            Up |-> f"{n} は定義済みです" -> oops at ;
-            Down |-> body -> tryWalk (s -> defined ms) ps -> { Up(b2) |-> (s -> gotMember n g | b2) -> inU ; Down(m) |-> m -> inD }
-          }
-        } ;
-        Down |-> r -> { Recursive |-> s -> defined <n> ; NotRecursive |-> s } -> inner |-> body -> tryWalk inner ps -> {
-          Up(b2) |-> (s -> defined <n> | b2) -> inU ;
-          Down(m) |-> m -> inD
+  Down |-> (n | ps) -> (:) -> tryNamesOk s at ->? try (fn [ n -> in (s -> seenScope)? -> {
+    Up |-> f"{n} は定義済みです" -> oops at ;
+    Down |-> s -> seenGroups -> find (hasMember n?)? -> {
+      Up(g) |-> g -> (ms | got) |-> r -> {
+        Recursive |-> f"{n} は rec の組で宣言してあります。定義には rec を付けません" -> oops at ;
+        NotRecursive |-> n -> in got? -> {
+          Up |-> f"{n} は定義済みです" -> oops at ;
+          Down |-> body -> tryWalk (s -> defined ms) ps ->? fn [ b2 |-> (s -> gotMember n g | b2) ]
         }
-      }
-    } ;
-    Down(m) |-> m -> inD
-  }
+      } ;
+      Down |-> r -> { Recursive |-> s -> defined <n> ; NotRecursive |-> s } -> inner |-> body -> tryWalk inner ps ->? fn [ b2 |-> (s -> defined <n> | b2) ]
+    }
+  } ])
 };
 
 taken? : Seen => Str => u'Str +| d'Str;
@@ -374,16 +344,13 @@ tryGroupDecl ms := _ -> s |-> ms -> count -> k |-> {
 
 (* 確かめた Seen に、宣言 d をそえる *)
 withDecl : Decl Span => u'Seen +| d'SyntaxErr => u'(Seen | Decl Span) +| d'SyntaxErr;
-withDecl d := _ -> { Up(s2) |-> (s2 | d) -> inU ; Down(m) |-> m -> inD };
+withDecl d := _ ->? fn [ s2 |-> (s2 | d) ];
 
 (* 宣言 1 つ。定義は、終わりの ? を見分けた本体にかえる *)
 tryTidyDecl : Seen => Decl Span => u'(Seen | Decl Span) +| d'SyntaxErr;
 tryTidyDecl s := _ -> d |-> d -> {
   DType(n | ps | body) |-> s -> tryTidyType n body -> withDecl d ;
-  DDef(n | r | ps | body) |-> s -> tryTidyDef n r ps body -> {
-    Up(s2 | b2) |-> (s2 | (n | r | ps | b2) -> Decl.DDef) -> inU ;
-    Down(m) |-> m -> inD
-  } ;
+  DDef(n | r | ps | body) |-> s -> tryTidyDef n r ps body ->? fn [ (s2 | b2) |-> (s2 | (n | r | ps | b2) -> Decl.DDef) ] ;
   DRecGroup(ms) |-> s -> tryGroupDecl ms -> withDecl d ;
   else |-> (s | d) -> inU
 };
@@ -391,7 +358,7 @@ tryTidyDecl s := _ -> d |-> d -> {
 (* 上から順に。acc は、ここまでの宣言を逆の順で *)
 rec tryDecls : (Decl Span)* => (Decl Span)* => Seen => u'(Seen | (Decl Span)*) +| d'SyntaxErr;
 rec tryDecls ds acc := _ -> s |-> ds -> (:)? -> {
-  Up(d | rest) |-> d -> tryTidyDecl s -> { Up(s2 | d2) |-> s2 -> tryDecls rest ((d2 | acc) -> (:)) ; Down(m) |-> m -> inD } ;
+  Up(d | rest) |-> d -> tryTidyDecl s ->? try (fn [ (s2 | d2) |-> s2 -> tryDecls rest ((d2 | acc) -> (:)) ]) ;
   Down |-> (s | acc -> reverse) -> inU
 };
 
@@ -417,10 +384,7 @@ missingOf? := _ -> (:)? -> {
 (* そろえる: 宣言の並び(std と preludeSrc を前に並べたもの)を確かめて、呼び出しの終わりの ? を見分けた並びを返す *)
 tryTidy : (Decl Span)* => u'(Decl Span)* +| d'SyntaxErr;
 tryTidy := _ -> ds |-> (ds -> sigNames -> drop (in (ds -> defNames)?)) ++ <"eachLane"> -> prims |->
-  (<> | prims | <> | <> | <> | <>) -> Seen.Seen -> tryDecls ds <> -> {
-    Up(s | ds2) |-> s -> seenGroups -> missingOf? -> {
-      Up(miss) |-> miss -> join "、" -> m |-> f"{m} の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)" -> oops 0 ;
-      Down |-> ds2 -> inU
-    } ;
-    Down(m) |-> m -> inD
-  };
+  (<> | prims | <> | <> | <> | <>) -> Seen.Seen -> tryDecls ds <> ->? try (fn [ (s | ds2) |-> s -> seenGroups -> missingOf? -> {
+    Up(miss) |-> miss -> join "、" -> m |-> f"{m} の定義がありません(rec … and … で宣言した仲間は、下で 1 つずつ定義します)" -> oops 0 ;
+    Down |-> ds2 -> inU
+  } ]);

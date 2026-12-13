@@ -63,7 +63,7 @@ noneOf? xs := _ -> x |-> x -> in xs? -> { Up |-> x -> inD ; Down |-> x -> inU };
 (* センサーの列を、1 つの値に全部かける。全部が上なら上 *)
 all? : (A => u'A +| d'A)* => A => u'A +| d'A;
 rec all? ps := _ -> x |-> ps -> (:)? -> {
-  Up(p | rest) |-> x -> p -> { Up(y) |-> y -> all rest? ; Down(y) |-> y -> inD } ;
+  Up(p | rest) |-> x -> p ->? all rest? ;
   Down |-> x -> inU
 };
 
@@ -79,10 +79,7 @@ rec any? ps := _ -> x |-> ps -> (:)? -> {
    「全部そろえば」が見えなかったので変えた。all? はセンサーの列を 1 つの値にかけるほうで、向きが逆) *)
 throughAll? : (A => u'B +| d'C) => A* => u'B* +| d'C;
 rec throughAll? p := _ -> (:)? -> {
-  Up(h | t) |-> h -> p -> {
-    Up(b) |-> t -> throughAll p? -> { Up(bs) |-> (b | bs) -> (:) -> inU ; Down(c) |-> c -> inD } ;
-    Down(c) |-> c -> inD
-  } ;
+  Up(h | t) |-> h -> p ->? try (fn [ b |-> t -> throughAll p? ->? fn [ bs |-> (b | bs) -> (:) ] ]) ;
   Down |-> <> -> inU
 };
 

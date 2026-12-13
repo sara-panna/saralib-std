@@ -201,16 +201,13 @@ rec strPieces? := _ -> s |-> s -> skipWhile notStrSpecial? -> r |-> s -> before 
   Down |-> "文字列が閉じていません" -> inD ;
   Up(c | rest) |-> {
     (c = '"')? -> (<run> | rest) -> inU ;
-    else -> rest -> escape? -> {
-      Up(t | r2) |-> r2 -> strPieces? -> { Up(ps | after) |-> (<run, t> ++ ps | after) -> inU ; Down(m) |-> m -> inD } ;
-      Down(m) |-> m -> inD
-    }
+    else -> rest -> escape? ->? try (fn [ (t | r2) |-> r2 -> strPieces? ->? fn [ (ps | after) |-> (<run, t> ++ ps | after) ] ])
   }
 };
 
 (* " の後ろ: (中身 | 閉じた後) *)
 strBody? : Str => u'(Str | Str) +| d'Str;
-strBody? := _ -> strPieces? -> { Up(ps | rest) |-> (ps -> concat | rest) -> inU ; Down(m) |-> m -> inD };
+strBody? := _ -> strPieces? ->? fn [ (ps | rest) |-> (ps -> concat | rest) ];
 
 oneChar := "Char は 1 字です('a' のように書き、' で閉じます)";
 noChar := "Char の中身がありません('a' のように 1 字を書きます)";
@@ -283,7 +280,7 @@ fPieces? := _ -> s |-> s -> skipWhile notFSpecial? -> r |-> s -> before r -> run
   Down |-> unclosedF -> inD ;
   Up(c | rest) |-> {
     (c = '"')? -> (<run> | () -> FStop.FEnd | r | rest) -> inU ;
-    (c = '\\')? -> rest -> escape? -> { Up(t | r2) |-> r2 -> fMore run t? ; Down(m) |-> m -> inD } ;
+    (c = '\\')? -> rest -> escape? ->? try (fn [ (t | r2) |-> r2 -> fMore run t? ]) ;
     (c = '{')? -> rest -> dropPrefix "{"? -> {
       Up(r2) |-> r2 -> fMore run "{"? ;
       Down |-> (<run> | () -> FStop.FCode | r | rest) -> inU
@@ -296,14 +293,11 @@ fPieces? := _ -> s |-> s -> skipWhile notFSpecial? -> r |-> s -> before r -> run
 };
 
 (* 部品 run と t を読んだ後: 続きを読んで、前に足す *)
-fMore? run t := _ -> fPieces? -> {
-  Up(ps | stop | at | after) |-> (<run, t> ++ ps | stop | at | after) -> inU ;
-  Down(m) |-> m -> inD
-};
+fMore? run t := _ -> fPieces? ->? fn [ (ps | stop | at | after) |-> (<run, t> ++ ps | stop | at | after) ];
 
 (* f"…" の文字列の部分: (中身 | どこで止まったか | 止まった字から | 止まった字の後ろ) *)
 fText? : Str => u'(Str | FStop | Str | Str) +| d'Str;
-fText? := _ -> fPieces? -> { Up(ps | stop | at | rest) |-> (ps -> concat | stop | at | rest) -> inU ; Down(m) |-> m -> inD };
+fText? := _ -> fPieces? ->? fn [ (ps | stop | at | rest) |-> (ps -> concat | stop | at | rest) ];
 
 type Where := WTop +| WCode Int +| WFStr;
 
@@ -400,8 +394,8 @@ tryRead s more := _ -> {
     Up(n) |-> (n -> Tok.NumTok | r) -> inU ;
     Down |-> f"読めない数です: {w}(書ける形は 42、1_000_000、0xFF、0b1010、0o755。幅の接尾辞 42u8 はまだ読めません)" -> inD
   } ;
-  StrKind |-> more -> strBody? -> { Up(t | r) |-> (t -> Tok.StrTok | r) -> inU ; Down(m) |-> m -> inD } ;
-  CharKind |-> more -> charLit? -> { Up(ch | r) |-> (ch -> Tok.CharTok | r) -> inU ; Down(m) |-> m -> inD } ;
+  StrKind |-> more -> strBody? ->? fn [ (t | r) |-> (t -> Tok.StrTok | r) ] ;
+  CharKind |-> more -> charLit? ->? fn [ (ch | r) |-> (ch -> Tok.CharTok | r) ] ;
   HoleKind(i) |-> (i -> Tok.HoleTok | more) -> inU ;
   SymKind(t | r) |-> (t -> Tok.SymTok | r) -> inU ;
   FStrKind(r) |-> (() -> Tok.FStrOpen | r) -> inU ;
