@@ -123,68 +123,68 @@ rec laneNamed st n := _ -> (:)? -> {
   Down |-> () -> Missing.Missing -> inD
 };
 
-rec unify? : Ty => Ty => Subst => u'Subst +| d'Clash
-and unifyPruned? : Ty => Ty => Subst => u'Subst +| d'Clash
-and unifyVar? : Int* => Ty => Subst => u'Subst +| d'Clash
-and unifyCon? : (Str | Ty*) => (Str | Ty*) => Subst => u'Subst +| d'Clash
-and unifyAll? : Ty* => Ty* => Subst => u'Subst +| d'Clash
-and unifyLaneCon? : Ty* => Ty => Subst => u'Subst +| d'Clash;
+rec tryUnify : Ty => Ty => Subst => u'Subst +| d'Clash
+and tryUnifyPruned : Ty => Ty => Subst => u'Subst +| d'Clash
+and tryUnifyVar : Int* => Ty => Subst => u'Subst +| d'Clash
+and tryUnifyCon : (Str | Ty*) => (Str | Ty*) => Subst => u'Subst +| d'Clash
+and tryUnifyAll : Ty* => Ty* => Subst => u'Subst +| d'Clash
+and tryUnifyLaneCon : Ty* => Ty => Subst => u'Subst +| d'Clash;
 
-unify? a b := _ -> st |-> st -> unifyPruned (a -> follow st) (b -> follow st)?;
-unifyPruned? a b := _ -> st |-> a -> {
-  TVar(n) |-> st -> unifyVar n b? ;
+tryUnify a b := _ -> st |-> st -> tryUnifyPruned (a -> follow st) (b -> follow st);
+tryUnifyPruned a b := _ -> st |-> a -> {
+  TVar(n) |-> st -> tryUnifyVar n b ;
   else |-> b -> {
-    TVar(m) |-> st -> unifyVar m a? ;
+    TVar(m) |-> st -> tryUnifyVar m a ;
     TCon(m | ys) |-> a -> {
-      TCon(n | xs) |-> st -> unifyCon (n | xs) (m | ys)? ;
-      TLane(xs) |-> st -> unifyLaneCon xs b? ;
+      TCon(n | xs) |-> st -> tryUnifyCon (n | xs) (m | ys) ;
+      TLane(xs) |-> st -> tryUnifyLaneCon xs b ;
       else |-> () -> Clash.Clash -> inD
     } ;
-    TList(y) |-> a -> { TList(x) |-> st -> unify? x y ; else |-> () -> Clash.Clash -> inD } ;
-    TFun(x2 | y2) |-> a -> { TFun(x1 | y1) |-> st -> unifyAll <x1, y1> <x2, y2>? ; else |-> () -> Clash.Clash -> inD } ;
-    TSum(x2 | y2) |-> a -> { TSum(x1 | y1) |-> st -> unifyAll <x1, y1> <x2, y2>? ; else |-> () -> Clash.Clash -> inD } ;
-    TTup(ys) |-> a -> { TTup(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ; else -> () -> Clash.Clash -> inD } ;
+    TList(y) |-> a -> { TList(x) |-> st -> tryUnify x y ; else |-> () -> Clash.Clash -> inD } ;
+    TFun(x2 | y2) |-> a -> { TFun(x1 | y1) |-> st -> tryUnifyAll <x1, y1> <x2, y2> ; else |-> () -> Clash.Clash -> inD } ;
+    TSum(x2 | y2) |-> a -> { TSum(x1 | y1) |-> st -> tryUnifyAll <x1, y1> <x2, y2> ; else |-> () -> Clash.Clash -> inD } ;
+    TTup(ys) |-> a -> { TTup(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> tryUnifyAll xs ys ; else -> () -> Clash.Clash -> inD } ;
                         else |-> () -> Clash.Clash -> inD } ;
     TLane(ys) |-> a -> {
-      TLane(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ; else -> () -> Clash.Clash -> inD } ;
-      TCon(n | xs) |-> st -> unifyLaneCon ys a? ;
+      TLane(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> tryUnifyAll xs ys ; else -> () -> Clash.Clash -> inD } ;
+      TCon(n | xs) |-> st -> tryUnifyLaneCon ys a ;
       else |-> () -> Clash.Clash -> inD
     } ;
     TGen(m) |-> a -> { TGen(n) |-> { (m = n)? -> st -> inU ; else -> () -> Clash.Clash -> inD } ; else |-> () -> Clash.Clash -> inD }
   }
 };
 (* 同じ型変数どうしは合う。中に自分が出てくるなら合わない(無限の型になる) *)
-unifyVar? n t := _ -> st |-> t -> {
+tryUnifyVar n t := _ -> st |-> t -> {
   TVar(m) |-> { (m = n)? -> st -> inU ; else -> st -> bindVar n t -> inU } ;
   else |-> t -> occurs st n? -> { Up |-> () -> Clash.Clash -> inD ; Down |-> st -> bindVar n t -> inU }
 };
 (* 引数を書かない 形 は、形 A の A がわからないもの *)
-unifyCon? a b := _ -> st |-> a -> (n | xs) |-> b -> (m | ys) |-> {
+tryUnifyCon a b := _ -> st |-> a -> (n | xs) |-> b -> (m | ys) |-> {
   (n = m)? -> {
     ((xs -> count) = 0)? -> st -> inU ;
     else -> {
       ((ys -> count) = 0)? -> st -> inU ;
-      else -> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ;
+      else -> { ((xs -> count) = (ys -> count))? -> st -> tryUnifyAll xs ys ;
                 else -> <n, m> -> throughAll numeric? ? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD } }
     }
   } ;
   else -> <n, m> -> throughAll numeric? ? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD }
 };
-unifyAll? xs ys := _ -> st |-> xs -> (:)? -> {
+tryUnifyAll xs ys := _ -> st |-> xs -> (:)? -> {
   Up(x | xr) |-> ys -> (:)? -> {
-    Up(y | yr) |-> st -> unify? x y ->? unifyAll xr yr? ;
+    Up(y | yr) |-> st -> tryUnify x y ->? tryUnifyAll xr yr ;
     Down |-> st -> inU
   } ;
   Down |-> st -> inU
 };
 (* 下のレーンの並びと、その中の 1 つの型。並びに同じ名前の型があれば合う *)
-unifyLaneCon? xs t := _ -> st |-> t -> {
-  TCon(n | ys) |-> xs -> laneNamed st n -> { Up(x) |-> st -> unify? x t ; Down |-> () -> Clash.Clash -> inD } ;
+tryUnifyLaneCon xs t := _ -> st |-> t -> {
+  TCon(n | ys) |-> xs -> laneNamed st n -> { Up(x) |-> st -> tryUnify x t ; Down |-> () -> Clash.Clash -> inD } ;
   else |-> () -> Clash.Clash -> inD
 };
 
-unifyOr? : Ty => Ty => Subst => u'Subst +| d'Problem;
-unifyOr? a b := _ -> st |-> st -> unify? a b -> { Up(s) |-> s -> inU ; Down |-> () -> Problem.Mismatch -> problem };
+tryUnifyOr : Ty => Ty => Subst => u'Subst +| d'Problem;
+tryUnifyOr a b := _ -> st |-> st -> tryUnify a b -> { Up(s) |-> s -> inU ; Down |-> () -> Problem.Mismatch -> problem };
 
 (* ---- 下のレーンの並び ---- *)
 
@@ -260,16 +260,16 @@ headSame? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x 
   TCon(n | xs) |-> y -> { TCon(m | ys) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
   else |-> y -> sameKey st x? -> answerWith b
 };
-laneFitsEach? : Ty* => Ty* => Subst => u'Subst +| d'Problem;
-rec laneFitsEach? ws gs := _ -> st |-> gs -> (:)? -> {
+tryLaneFitsEach : Ty* => Ty* => Subst => u'Subst +| d'Problem;
+rec tryLaneFitsEach ws gs := _ -> st |-> gs -> (:)? -> {
   Up(g | rest) |-> g -> unbound? st -> {
-    Up |-> st -> laneFitsEach? ws rest ;
+    Up |-> st -> tryLaneFitsEach ws rest ;
     Down |-> ws -> find (headSame st g?)? -> {
-      Up(w) |-> st -> unifyOr? w g ->? laneFitsEach? ws rest ;
+      Up(w) |-> st -> tryUnifyOr w g ->? tryLaneFitsEach ws rest ;
       Down |-> ws -> (:)? -> {
         Up(w | others) |-> others -> (:)? -> {
           Up(o | more) |-> () -> Problem.Mismatch -> problem ;
-          Down |-> st -> unifyOr? w g ->? laneFitsEach? ws rest
+          Down |-> st -> tryUnifyOr w g ->? tryLaneFitsEach ws rest
         } ;
         Down |-> () -> Problem.Mismatch -> problem
       }
@@ -277,23 +277,23 @@ rec laneFitsEach? ws gs := _ -> st |-> gs -> (:)? -> {
   } ;
   Down |-> st -> inU
 };
-laneFits? : Ty => Ty => Subst => u'Subst +| d'Problem;
-laneFits? want got := _ -> st |-> st -> laneFitsEach? (want -> lanesOf st) (got -> lanesOf st);
+tryLaneFits : Ty => Ty => Subst => u'Subst +| d'Problem;
+tryLaneFits want got := _ -> st |-> st -> tryLaneFitsEach (want -> lanesOf st) (got -> lanesOf st);
 
-lowerFits? : Ty => Ty => Subst => u'Subst +| d'Problem;
-lowerFits? wd gd := _ -> st |-> <wd, gd> -> find (unbound? st)? -> {
-  Up |-> st -> unifyOr? wd gd ;
-  Down |-> st -> laneFits? wd gd
+tryLowerFits : Ty => Ty => Subst => u'Subst +| d'Problem;
+tryLowerFits wd gd := _ -> st |-> <wd, gd> -> find (unbound? st)? -> {
+  Up |-> st -> tryUnifyOr wd gd ;
+  Down |-> st -> tryLaneFits wd gd
 };
 
 (* want(シグネチャなど、受ける側)に got(式)が入るか。2 レールの下のレーンは、got の並びが want に含まれればよい *)
-fits? : Ty => Ty => Subst => u'Subst +| d'Problem;
-rec fits? want got := _ -> st |-> (want -> follow st | got -> follow st) -> (w | g) |-> w -> {
+tryFits : Ty => Ty => Subst => u'Subst +| d'Problem;
+rec tryFits want got := _ -> st |-> (want -> follow st | got -> follow st) -> (w | g) |-> w -> {
   TSum(wu | wd) |-> g -> {
-    TSum(gu | gd) |-> st -> fits? wu gu ->? lowerFits? wd gd ;
-    else |-> st -> unifyOr? w g
+    TSum(gu | gd) |-> st -> tryFits wu gu ->? tryLowerFits wd gd ;
+    else |-> st -> tryUnifyOr w g
   } ;
-  else |-> st -> unifyOr? w g
+  else |-> st -> tryUnifyOr w g
 };
 (* ---- 枝の結果を 1 つにまとめる ----
    2 レールなら、上は同じ型、下は並びを足し合わせる *)
@@ -303,47 +303,47 @@ twoRail? : Subst => Ty => u'Ty +| d'Ty;
 twoRail? st := _ -> t |-> t -> follow st -> { TSum(u | d) |-> t -> inU ; else |-> t -> inD };
 
 (* 上をそろえ、下を集める。downs は新しいものが先 *)
-rec gatherSums? : Ty => Ty* => Ty* => Subst => u'(Ty* | Subst) +| d'Problem
-and gatherAfter? : Ty => Ty* => Ty => Ty* => Subst => u'(Ty* | Subst) +| d'Problem;
-gatherSums? up downs ts := _ -> st |-> ts -> (:)? -> {
+rec tryGatherSums : Ty => Ty* => Ty* => Subst => u'(Ty* | Subst) +| d'Problem
+and tryGatherAfter : Ty => Ty* => Ty => Ty* => Subst => u'(Ty* | Subst) +| d'Problem;
+tryGatherSums up downs ts := _ -> st |-> ts -> (:)? -> {
   Up(t | rest) |-> t -> follow st -> {
-    TSum(u | d) |-> st -> unifyOr? up u ->? gatherAfter up downs d rest? ;
-    else |-> st -> gatherSums? up downs rest
+    TSum(u | d) |-> st -> tryUnifyOr up u ->? tryGatherAfter up downs d rest ;
+    else |-> st -> tryGatherSums up downs rest
   } ;
   Down |-> (downs | st) -> inU
 };
-gatherAfter? up downs d rest := _ -> st |-> d -> unbound? st -> {
-  Up |-> st -> gatherSums? up downs rest ;
-  Down |-> st -> gatherSums? up (d -> consTo downs) rest
+tryGatherAfter up downs d rest := _ -> st |-> d -> unbound? st -> {
+  Up |-> st -> tryGatherSums up downs rest ;
+  Down |-> st -> tryGatherSums up (d -> consTo downs) rest
 };
 
-unifyEach? : Ty => Ty* => Subst => u'Subst +| d'Problem;
-rec unifyEach? r ts := _ -> st |-> ts -> (:)? -> { Up(t | rest) |-> st -> unifyOr? r t ->? unifyEach? r rest ; Down |-> st -> inU };
+tryUnifyEach : Ty => Ty* => Subst => u'Subst +| d'Problem;
+rec tryUnifyEach r ts := _ -> st |-> ts -> (:)? -> { Up(t | rest) |-> st -> tryUnifyOr r t ->? tryUnifyEach r rest ; Down |-> st -> inU };
 
 (* 決まっていなかった枝の型も、まとめた型にする *)
-settleVars? : Ty* => Ty => Subst => u'Subst +| d'Problem;
-rec settleVars? ts r := _ -> st |-> ts -> (:)? -> {
+trySettleVars : Ty* => Ty => Subst => u'Subst +| d'Problem;
+rec trySettleVars ts r := _ -> st |-> ts -> (:)? -> {
   Up(t | rest) |-> t -> unbound? st -> {
-    Up |-> st -> unifyOr? t r ->? settleVars? rest r ;
-    Down |-> st -> settleVars? rest r
+    Up |-> st -> tryUnifyOr t r ->? trySettleVars rest r ;
+    Down |-> st -> trySettleVars rest r
   } ;
   Down |-> st -> inU
 };
 
-joinSums? : Ty* => Ty => Ty => Ty => (Ty* | Subst) => u'Subst +| d'Problem;
-joinSums? ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
-  Up(d | more) |-> (up | downs -> mkLane st) -> Ty.TSum -> sum |-> st -> unifyOr? r sum ->? settleVars? ts sum ;
-  Down |-> (up | down) -> Ty.TSum -> sum |-> st -> unifyOr? r sum ->? settleVars? ts sum
+tryJoinSums : Ty* => Ty => Ty => Ty => (Ty* | Subst) => u'Subst +| d'Problem;
+tryJoinSums ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
+  Up(d | more) |-> (up | downs -> mkLane st) -> Ty.TSum -> sum |-> st -> tryUnifyOr r sum ->? trySettleVars ts sum ;
+  Down |-> (up | down) -> Ty.TSum -> sum |-> st -> tryUnifyOr r sum ->? trySettleVars ts sum
 };
 
 (* 枝の型 ts を 1 つにまとめて、r にする。up と down は、2 レールのときに使う型変数 *)
-join? : Ty* => Ty => Ty => Ty => Subst => u'Subst +| d'Problem;
-join? ts r up down := _ -> st |-> ts -> drop (unbound? st) -> known |-> known -> (:)? -> {
+tryJoin : Ty* => Ty => Ty => Ty => Subst => u'Subst +| d'Problem;
+tryJoin ts r up down := _ -> st |-> ts -> drop (unbound? st) -> known |-> known -> (:)? -> {
   Up(k | ks) |-> known -> throughAll (twoRail st?)? -> {
-    Up |-> st -> gatherSums? up <> known ->? joinSums? ts r up down ;
-    Down |-> st -> unifyEach? k ts ->? unifyOr? r k
+    Up |-> st -> tryGatherSums up <> known ->? tryJoinSums ts r up down ;
+    Down |-> st -> tryUnifyEach k ts ->? tryUnifyOr r k
   } ;
-  Down |-> ts -> (:)? -> { Up(t | more) |-> st -> unifyOr? r t ; Down |-> st -> inU }
+  Down |-> ts -> (:)? -> { Up(t | more) |-> st -> tryUnifyOr r t ; Down |-> st -> inU }
 };
 
 (* ---- 場所と、型変数の付け替え ----

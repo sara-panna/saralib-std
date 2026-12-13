@@ -5,8 +5,8 @@ use core.write;
 
 (* 読んで、書き戻す *)
 roundtrip : Str => Str;
-roundtrip := _ -> lex? -> {
-  Up(ts) |-> ts -> parse? <"Up", "Down"> -> { Up(ds) |-> ds -> writeDecls ; Down(ParseErr(m | i)) |-> <m, " @", i -> showInt> -> concat } ;
+roundtrip := _ -> tryLex -> {
+  Up(ts) |-> ts -> tryParse <"Up", "Down"> -> { Up(ds) |-> ds -> writeDecls ; Down(ParseErr(m | i)) |-> <m, " @", i -> showInt> -> concat } ;
   Down(LexErr(m | i)) |-> m
 };
 

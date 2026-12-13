@@ -216,8 +216,8 @@ oneChar := "Char は 1 字です('a' のように書き、' で閉じます)";
 noChar := "Char の中身がありません('a' のように 1 字を書きます)";
 
 (* 読んだ字 t が 1 字で、その後ろが ' か *)
-closeChar? : (Str | Str) => u'(Char | Str) +| d'Str;
-closeChar? := _ -> (t | r) |-> r -> dropPrefix "'"? -> {
+tryCloseChar : (Str | Str) => u'(Char | Str) +| d'Str;
+tryCloseChar := _ -> (t | r) |-> r -> dropPrefix "'"? -> {
   Down |-> oneChar -> inD ;
   Up(after) |-> t -> unconsScalar? -> {
     Up(c | more) |-> { (more = "")? -> (c | after) -> inU ; else -> oneChar -> inD } ;
@@ -232,8 +232,8 @@ charLit? := _ -> s |-> s -> unconsScalar? -> {
   Up(c | rest) |-> {
     (c = '\'')? -> noChar -> inD ;
     (c = '\n')? -> noChar -> inD ;
-    (c = '\\')? -> rest -> escape? ->? closeChar? ;
-    else -> (s -> before rest | rest) -> closeChar?
+    (c = '\\')? -> rest -> escape? ->? tryCloseChar ;
+    else -> (s -> before rest | rest) -> tryCloseChar
   }
 };
 
@@ -393,8 +393,8 @@ nameEnd : Str => Str;
 nameEnd := _ -> skipWhile nameCont? -> r |-> r -> dropPrefix "?"? -> { Up(x) |-> x ; Down(x) |-> x };
 
 (* 字句を 1 つ読む: (種類 | 読んだ後の残り)。s はその字句から始まる残り、more は先頭の 1 字の後ろ *)
-read? : Str => Str => Kind => u'(Tok | Str) +| d'Str;
-read? s more := _ -> {
+tryRead : Str => Str => Kind => u'(Tok | Str) +| d'Str;
+tryRead s more := _ -> {
   NameKind |-> more -> nameEnd -> r |-> (s -> before r -> Tok.NameTok | r) -> inU ;
   NumKind |-> s -> skipWhile wordC? -> r |-> s -> before r -> w |-> w -> number? -> {
     Up(n) |-> (n -> Tok.NumTok | r) -> inU ;
@@ -411,10 +411,10 @@ read? s more := _ -> {
 
 (* src は全体、core は先頭に core の印があったか(Header)、modes はどこを読んでいるか、gap は次の字句の前に空白があるか、
    acc は読んだ字句(逆順)、s は残り *)
-lexFrom? : Str => Header => LexMode* => Gap => Token* => Str => u'Token* +| d'LexErr;
-rec lexFrom? src core modes gap acc := _ -> s |-> modes -> whereOf -> {
+tryLexFrom : Str => Header => LexMode* => Gap => Token* => Str => u'Token* +| d'LexErr;
+rec tryLexFrom src core modes gap acc := _ -> s |-> modes -> whereOf -> {
   WFStr |-> s -> fText? -> {
-    Up(t | stop | at | r) |-> r -> lexFrom? src core (modes -> fModes stop) tight ((t | stop | at | r) -> fTokens src s acc) ;
+    Up(t | stop | at | r) |-> r -> tryLexFrom src core (modes -> fModes stop) tight ((t | stop | at | r) -> fTokens src s acc) ;
     Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
   } ;
   else |-> s -> unconsScalar? -> {
@@ -423,27 +423,27 @@ rec lexFrom? src core modes gap acc := _ -> s |-> modes -> whereOf -> {
       else |-> ("f\"…\" の { が閉じていません" | s -> positionIn src) -> LexErr.LexErr -> inD
     } ;
     Up(c | more) |-> (c | s) -> kindOf -> k |-> k -> {
-      SpaceKind |-> more -> lexFrom? src core modes spaced acc ;
+      SpaceKind |-> more -> tryLexFrom src core modes spaced acc ;
       CommentKind(body) |-> body -> comment? -> {
-        Up(r) |-> r -> lexFrom? src core modes spaced acc ;
+        Up(r) |-> r -> tryLexFrom src core modes spaced acc ;
         Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
       MarkKind(inner) |-> inner -> markEnd inner? -> {
         Up(body | r) |-> body -> markWord -> w |-> acc -> (:)? -> {
           Up(t | ts) |-> ("印(core など)は、ファイルの先頭(コードより前)に置きます" | s -> positionIn src) -> LexErr.LexErr -> inD ;
-          Down |-> { (w = "core")? -> r -> lexFrom? src (() -> Header.CoreFile) modes spaced acc ; else -> (f"知らない印です: {w}" | s -> positionIn src) -> LexErr.LexErr -> inD }
+          Down |-> { (w = "core")? -> r -> tryLexFrom src (() -> Header.CoreFile) modes spaced acc ; else -> (f"知らない印です: {w}" | s -> positionIn src) -> LexErr.LexErr -> inD }
         } ;
         Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
       PercentKind |-> core -> {
         CoreFile |-> more -> unconsScalar? -> { Up(c2 | r2) |-> c2 -> nameStart? ; Down |-> () -> inD } -> {
-          Up |-> more -> nameEnd -> r |-> r -> lexFrom? src core modes tight (((s -> before r -> Tok.NameTok) -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
+          Up |-> more -> nameEnd -> r |-> r -> tryLexFrom src core modes tight (((s -> before r -> Tok.NameTok) -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
           Down |-> ("読めない字です" | s -> positionIn src) -> LexErr.LexErr -> inD
         } ;
         PlainFile |-> ("% で始まる名前は、コンパイラが付けた名前です。ファイルの先頭に core の印があるときだけ書けます" | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
-      else |-> k -> read? s more -> {
-        Up(t | r) |-> r -> lexFrom? src core (t -> nextModes modes) tight ((t -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
+      else |-> k -> tryRead s more -> {
+        Up(t | r) |-> r -> tryLexFrom src core (t -> nextModes modes) tight ((t -> token (s -> positionIn src) (r -> positionIn src) gap | acc) -> (:)) ;
         Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       }
     }
@@ -451,5 +451,5 @@ rec lexFrom? src core modes gap acc := _ -> s |-> modes -> whereOf -> {
 };
 
 (* 字句に分ける。最初の字句の前は、空白があるものとする *)
-lex? : Str => u'Token* +| d'LexErr;
-lex? := _ -> src |-> src -> lexFrom? src (() -> Header.PlainFile) <> spaced <>;
+tryLex : Str => u'Token* +| d'LexErr;
+tryLex := _ -> src |-> src -> tryLexFrom src (() -> Header.PlainFile) <> spaced <>;
