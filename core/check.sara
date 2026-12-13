@@ -13,7 +13,7 @@
 
    形: 集めて、解く(2026-12-10)。
    - 集める(gather): 式を見て、型と、確かめること(Item)の列 <…> を返す。失敗しない。
-     見つかったこと(名前の型がわからない、など)も、その場所に Fail として並べる。
+     見つかったこと(名前の型がわからない、など)も、その場所に Found として並べる。
      型変数は、木の中で生まれた場所で名付けるので、数を数える必要がない。
    - 解く(solve?): 確かめることを、並んだ順に 1 つずつ見る。当てはめの表 Subst を次へ渡していくのは、ここだけ。
      最初に見つかったことを Down で返す。
@@ -135,7 +135,7 @@ type Coverage := NeedAll +| HasFallback;
 (* 確かめること。解くときに、並んだ順に見る *)
 type Item := Same ( left: Ty | right: Ty )                         (* 同じ型 *)
            +| Fits ( want: Ty | got: Ty )                          (* 受ける側の型に、式の型が入る *)
-           +| Fail Problem                                         (* 集めるときに見つかったこと *)
+           +| Found Problem                                         (* 集めるときに見つかったこと *)
            +| Pick ( index: Int | tuple: Ty | result: Ty )         (* 束の i 番目 *)
            +| Unpack ( count: Int | tuple: Ty | parts: Ty* )       (* 束を開く: 名前の数、束の型、成分の型 *)
            +| Call ( func: Ty | arg: Ty | result: Ty )             (* 呼ぶ *)
@@ -167,8 +167,8 @@ one1 := _ -> x |-> <x>;
 after : A* => A* => A*;
 after earlier := _ -> later |-> earlier ++ later;
 
-fail : Str => Item*;
-fail := _ -> Problem.Unknown -> Item.Fail -> one1;
+cantCheck : Str => Item*;
+cantCheck := _ -> Problem.Unknown -> Item.Found -> one1;
 
 
 (* 名前ごとの型変数(場所 p の 0、-1、-2、…) *)
@@ -188,7 +188,7 @@ gather sc p := _ -> {
     Up(t) |-> (t | <>) ;
     Down |-> ks -> lookup? x -> {
       Up(t) |-> (t -> instantiate 0 p | <>) ;
-      Down |-> (p -> varAt 0 | "var" -> fail)
+      Down |-> (p -> varAt 0 | "var" -> cantCheck)
     }
   } } ;
   CInt(n) |-> (intTy | <>) ;
@@ -225,11 +225,11 @@ gather sc p := _ -> {
     COpen(ys | v | k) |-> { ((ys -> count) = 0)? -> v -> {
         CVar(y) |-> { (y = x)? -> k -> gather (sc -> withLocal x unitTy) (p -> childAt 1) -> (tk | ik) |->
                         ((unitTy | tk) -> Ty.TFun | ik) ;
-                      else -> (p -> varAt 0 | "lam" -> fail) } ;
-        else |-> (p -> varAt 0 | "lam" -> fail)
+                      else -> (p -> varAt 0 | "lam" -> cantCheck) } ;
+        else |-> (p -> varAt 0 | "lam" -> cantCheck)
       } ;
-      else -> (p -> varAt 0 | "lam" -> fail) } ;
-    else |-> (p -> varAt 0 | "lam" -> fail)
+      else -> (p -> varAt 0 | "lam" -> cantCheck) } ;
+    else |-> (p -> varAt 0 | "lam" -> cantCheck)
   } ;
   CPrim(op | args) |-> op -> unaryOf -> {
     Up(want | res) |-> args -> only? -> {
@@ -298,9 +298,9 @@ switchArms sc ts i p := _ -> (:)? -> {
       Up(ct) |-> ct -> shapeOf sc -> {
         TFun(pt | res) |-> body -> gather (sc -> withLocal x pt) (q -> childAt 1) -> (tb | ib) |->
           ((res | sums) -> (:) | ress2 | (tb | bodies) -> (:) | is -> after ib) ;
-        else |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+        else |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> cantCheck))
       } ;
-      Down |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> fail))
+      Down |-> q -> varAt 0 -> tb |-> (sums | ress2 | (tb | bodies) -> (:) | is -> after ("arm" -> cantCheck))
     }
   } ;
   Down |-> (<> | <> | <> | <>)
@@ -344,30 +344,30 @@ bindOf sc t q := _ -> args |-> t -> {
 (* ---- 解く ---- *)
 
 (* 流れてくる値の型と、枝の構成子の和(rs)を合わせる。2 つ以上の和が並ぶなら、流れてくる値は下のレーンの並び *)
-fitFlow? : Arm* => Ty => Ty* => Subst => u'Subst +| d'Problem;
-fitFlow? as ts rs := _ -> st |-> as -> oneSum? -> {
+tryFitFlow : Arm* => Ty => Ty* => Subst => u'Subst +| d'Problem;
+tryFitFlow as ts rs := _ -> st |-> as -> oneSum? -> {
   Up |-> ts -> follow st -> {
-    TLane(l) |-> st -> laneFits? ts (rs -> mkLane st) ;
-    else |-> rs -> (:)? -> { Up(r | more) |-> st -> unifyOr? ts r ; Down |-> st -> inU }
+    TLane(l) |-> st -> tryLaneFits ts (rs -> mkLane st) ;
+    else |-> rs -> (:)? -> { Up(r | more) |-> st -> tryUnifyOr ts r ; Down |-> st -> inU }
   } ;
   Down |-> ts -> unbound? st -> {
-    Up |-> st -> unifyOr? ts (rs -> mkLane st) ;
-    Down |-> st -> laneFits? ts (rs -> mkLane st)
+    Up |-> st -> tryUnifyOr ts (rs -> mkLane st) ;
+    Down |-> st -> tryLaneFits ts (rs -> mkLane st)
   }
 };
 
 (* 2 レールの和なら、分ける値の型を、枝の構成子の和の型にそろえる *)
-alignSums? : Ty => Ty* => Subst => u'Subst +| d'Problem;
-rec alignSums? ts sums := _ -> st |-> sums -> (:)? -> {
+tryAlignSums : Ty => Ty* => Subst => u'Subst +| d'Problem;
+rec tryAlignSums ts sums := _ -> st |-> sums -> (:)? -> {
   Up(res | rest) |-> <ts, res> -> throughAll (twoRail st?)? -> {
-    Up |-> st -> unifyOr? ts res ->? alignSums? ts rest ;
-    Down |-> st -> alignSums? ts rest
+    Up |-> st -> tryUnifyOr ts res ->? tryAlignSums ts rest ;
+    Down |-> st -> tryAlignSums ts rest
   } ;
   Down |-> st -> inU
 };
 
-covered? : Ctor* => Arm* => Ty => Coverage => Subst => u'Subst +| d'Problem;
-covered? cs as ts cov := _ -> st |-> ts -> unbound? st -> {
+tryCovered : Ctor* => Arm* => Ty => Coverage => Subst => u'Subst +| d'Problem;
+tryCovered cs as ts cov := _ -> st |-> ts -> unbound? st -> {
   Up |-> "switch" -> Problem.Unknown -> problem ;
   Down |-> cov -> {
     NeedAll |-> ts -> missingArms cs as st -> { GapAt(c) |-> c -> Problem.MissingArm -> problem ; NoGap |-> st -> inU } ;
@@ -375,8 +375,8 @@ covered? cs as ts cov := _ -> st |-> ts -> unbound? st -> {
   }
 };
 
-compared? : Test => Ty => Ty => Subst => u'Subst +| d'Problem;
-compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
+tryCompared : Test => Ty => Ty => Subst => u'Subst +| d'Problem;
+tryCompared t ta tb := _ -> st |-> st -> tryUnify ta tb -> {
   Down |-> () -> Problem.CompareDifferent -> problem ;
   Up(s2) |-> ta -> follow s2 -> pa |-> pa -> {
     TVar(n) |-> "compare" -> Problem.Unknown -> problem ;
@@ -396,34 +396,34 @@ compared? t ta tb := _ -> st |-> st -> unify? ta tb -> {
 };
 
 (* 確かめることを 1 つ見る *)
-step? : Ctor* => Item => Subst => u'Subst +| d'Problem;
-step? cs item := _ -> st |-> item -> {
-  Same(a | b) |-> st -> unifyOr? a b ;
-  Fits(w | g) |-> st -> fits? w g ;
-  Fail(pr) |-> pr -> problem ;
+tryStep : Ctor* => Item => Subst => u'Subst +| d'Problem;
+tryStep cs item := _ -> st |-> item -> {
+  Same(a | b) |-> st -> tryUnifyOr a b ;
+  Fits(w | g) |-> st -> tryFits w g ;
+  Found(pr) |-> pr -> problem ;
   Pick(i | tt | r) |-> tt -> follow st -> {
-    TTup(l) |-> l -> nth i? -> { Up(x) |-> st -> unifyOr? r x ; Down |-> () -> Problem.ProjRange -> problem } ;
+    TTup(l) |-> l -> nth i? -> { Up(x) |-> st -> tryUnifyOr r x ; Down |-> () -> Problem.ProjRange -> problem } ;
     TVar(n) |-> "proj" -> Problem.Unknown -> problem ;
     else |-> () -> Problem.Mismatch -> problem
   } ;
   Unpack(n | tt | vs) |-> tt -> follow st -> {
-    TTup(l) |-> { ((l -> count) = n)? -> st -> unify? (vs -> Ty.TTup) (l -> Ty.TTup) -> { Up(s1) |-> s1 -> inU ; Down |-> () -> Problem.Mismatch -> problem } ;
+    TTup(l) |-> { ((l -> count) = n)? -> st -> tryUnify (vs -> Ty.TTup) (l -> Ty.TTup) -> { Up(s1) |-> s1 -> inU ; Down |-> () -> Problem.Mismatch -> problem } ;
                   else -> () -> Problem.OpenCount -> problem } ;
-    TVar(m) |-> { (n = 0)? -> st -> unifyOr? tt unitTy ; else -> "open" -> Problem.Unknown -> problem } ;
+    TVar(m) |-> { (n = 0)? -> st -> tryUnifyOr tt unitTy ; else -> "open" -> Problem.Unknown -> problem } ;
     else |-> () -> Problem.Mismatch -> problem
   } ;
   Call(tf | ta | r) |-> tf -> follow st -> {
-    TFun(pa | res) |-> st -> fits? pa ta ->? unifyOr? r res ;
+    TFun(pa | res) |-> st -> tryFits pa ta ->? tryUnifyOr r res ;
     else |-> "call" -> Problem.Unknown -> problem
   } ;
-  Compare(t | ta | tb) |-> st -> compared? t ta tb ;
-  Shape(ts | sums | ress | as | cov) |-> st -> alignSums? ts sums ->? fitFlow? as ts ress ->? covered? cs as ts cov ;
-  Join(ts | r | up | down) |-> st -> join? ts r up down
+  Compare(t | ta | tb) |-> st -> tryCompared t ta tb ;
+  Shape(ts | sums | ress | as | cov) |-> st -> tryAlignSums ts sums ->? tryFitFlow as ts ress ->? tryCovered cs as ts cov ;
+  Join(ts | r | up | down) |-> st -> tryJoin ts r up down
 };
 
-solve? : Ctor* => Item* => Subst => u'Subst +| d'Problem;
-rec solve? cs items := _ -> st |-> items -> (:)? -> {
-  Up(i | rest) |-> st -> step? cs i ->? solve? cs rest ;
+trySolve : Ctor* => Item* => Subst => u'Subst +| d'Problem;
+rec trySolve cs items := _ -> st |-> items -> (:)? -> {
+  Up(i | rest) |-> st -> tryStep cs i ->? trySolve cs rest ;
   Down |-> st -> inU
 };
 
@@ -453,43 +453,43 @@ failAt x := _ -> p |-> (x | p) -> Failure.Failure -> inD;
 topScope : Ctor* => (Str | Ty)* => Subst => CheckScope;
 topScope cs ks := _ -> st |-> (<> | ks | cs | st) -> CheckScope.CheckScope;
 
-checkDef? : Ctor* => (Str | Ty)* => Grouped => Str => Core => Known => u'Known +| d'Failure;
-checkDef? cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup? x -> {
-  Up(t) |-> st -> solve? cs (c -> check sc (t -> rigid) at) -> {
+tryCheckDef : Ctor* => (Str | Ty)* => Grouped => Str => Core => Known => u'Known +| d'Failure;
+tryCheckDef cs sigs inRec x c := _ -> { Known(ks | st | d) |-> <d> -> at |-> st -> topScope cs ks -> sc |-> sigs -> lookup? x -> {
+  Up(t) |-> st -> trySolve cs (c -> check sc (t -> rigid) at) -> {
     Up(s1) |-> (ks | s1 | d + 1) -> Known.Known -> inU ;
     Down(p) |-> p -> failAt x
   } ;
   Down |-> c -> needsSig inRec? -> {
     Up |-> () -> Problem.NeedSignature -> failAt x ;
-    Down |-> c -> gather sc at -> (t | is) |-> st -> solve? cs is -> {
+    Down |-> c -> gather sc at -> (t | is) |-> st -> trySolve cs is -> {
       Up(s1) |-> (((x | t) -> consTo ks) | s1 | d + 1) -> Known.Known -> inU ;
       Down(p) |-> p -> failAt x
     }
   }
 } };
 
-rec checkDefs? : Ctor* => (Str | Ty)* => Grouped => Known => Def* => u'Known +| d'Failure
-and checkDefsFrom? : Ctor* => (Str | Ty)* => Grouped => Def* => Known => u'Known +| d'Failure;
-checkDefs? cs sigs inRec kn := _ -> (:)? -> {
-  Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> checkDef? cs sigs inRec x c ->? checkDefsFrom cs sigs inRec rest? } ;
+rec tryCheckDefs : Ctor* => (Str | Ty)* => Grouped => Known => Def* => u'Known +| d'Failure
+and tryCheckDefsFrom : Ctor* => (Str | Ty)* => Grouped => Def* => Known => u'Known +| d'Failure;
+tryCheckDefs cs sigs inRec kn := _ -> (:)? -> {
+  Up(dd | rest) |-> dd -> { Def(x | c) |-> kn -> tryCheckDef cs sigs inRec x c ->? tryCheckDefsFrom cs sigs inRec rest } ;
   Down |-> kn -> inU
 };
-checkDefsFrom? cs sigs inRec rest := _ -> kn |-> rest -> checkDefs? cs sigs inRec kn;
+tryCheckDefsFrom cs sigs inRec rest := _ -> kn |-> rest -> tryCheckDefs cs sigs inRec kn;
 
-rec checkGroups? : Ctor* => (Str | Ty)* => Known => Group* => u'Known +| d'Failure
-and checkGroupsFrom? : Ctor* => (Str | Ty)* => Group* => Known => u'Known +| d'Failure;
-checkGroups? cs sigs kn := _ -> (:)? -> {
+rec tryCheckGroups : Ctor* => (Str | Ty)* => Known => Group* => u'Known +| d'Failure
+and tryCheckGroupsFrom : Ctor* => (Str | Ty)* => Group* => Known => u'Known +| d'Failure;
+tryCheckGroups cs sigs kn := _ -> (:)? -> {
   Up(g | rest) |-> g -> {
-    Plain(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.Alone) kn ->? checkGroupsFrom cs sigs rest? ;
-    Rec(ds) |-> ds -> checkDefs? cs sigs (() -> Grouped.InRecGroup) kn ->? checkGroupsFrom cs sigs rest?
+    Plain(ds) |-> ds -> tryCheckDefs cs sigs (() -> Grouped.Alone) kn ->? tryCheckGroupsFrom cs sigs rest ;
+    Rec(ds) |-> ds -> tryCheckDefs cs sigs (() -> Grouped.InRecGroup) kn ->? tryCheckGroupsFrom cs sigs rest
   } ;
   Down |-> kn -> inU
 };
-checkGroupsFrom? cs sigs rest := _ -> kn |-> rest -> checkGroups? cs sigs kn;
+tryCheckGroupsFrom cs sigs rest := _ -> kn |-> rest -> tryCheckGroups cs sigs kn;
 
 passed : Known => ();
 passed := _ -> kn |-> ();
 
 (* プログラムを検査する。cs は構成子の表、sigs は利用者のシグネチャ。見つかったら、最初のものを Down で *)
-checkProgram? : Ctor* => (Str | Ty)* => Group* => u'() +| d'Failure;
-checkProgram? cs sigs := _ -> checkGroups? cs sigs ((sigs | (<> | <>) -> Subst.Subst | 1) -> Known.Known) ->? passed;
+tryCheckProgram : Ctor* => (Str | Ty)* => Group* => u'() +| d'Failure;
+tryCheckProgram cs sigs := _ -> tryCheckGroups cs sigs ((sigs | (<> | <>) -> Subst.Subst | 1) -> Known.Known) ->? passed;

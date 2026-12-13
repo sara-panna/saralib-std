@@ -24,11 +24,11 @@ shown := _ -> {
 shownAll := _ -> (:)? -> { Up(v | rest) |-> (v -> shown | rest -> shownAll) -> (:) ; Down |-> <> };
 
 lowered : Str => Str;
-lowered := _ -> lex? -> {
-  Up(ts) |-> ts -> parse? ks -> {
-    Up(ds0) |-> ds0 -> tidy? -> {
-      Up(ds) |-> ds -> typeCheck? -> {
-        Up(nts) |-> ds -> lowerProgram nts -> run? 10000 -> { Up(v) |-> v -> shown ; Down(f) |-> "止まった" } ;
+lowered := _ -> tryLex -> {
+  Up(ts) |-> ts -> tryParse ks -> {
+    Up(ds0) |-> ds0 -> tryTidy -> {
+      Up(ds) |-> ds -> tryTypeCheck -> {
+        Up(nts) |-> ds -> lowerProgram nts -> tryRun 10000 -> { Up(v) |-> v -> shown ; Down(f) |-> "止まった" } ;
         Down(TypeErr(m | i)) |-> m
       } ;
       Down(SyntaxErr(m | i)) |-> m

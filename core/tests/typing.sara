@@ -7,9 +7,9 @@ ks : Str*;
 ks := <"Up", "Down", "Red", "Green", "Blue", "Box">;
 
 tc : Str => Str;
-tc := _ -> src |-> <preludeSrc, src> -> join "\n" -> lex? -> {
-  Up(ts) |-> ts -> parse? ks -> {
-    Up(ds) |-> ds -> typeCheck? -> { Up |-> "ok" ; Down(TypeErr(m | i)) |-> m } ;
+tc := _ -> src |-> <preludeSrc, src> -> join "\n" -> tryLex -> {
+  Up(ts) |-> ts -> tryParse ks -> {
+    Up(ds) |-> ds -> tryTypeCheck -> { Up |-> "ok" ; Down(TypeErr(m | i)) |-> m } ;
     Down(ParseErr(m | i)) |-> m
   } ;
   Down(LexErr(m | i)) |-> m

@@ -6,5 +6,5 @@ tokOf := _ -> { Token(t | sp | g) |-> t };
 kinds : Token* => Tok*;
 kinds := map tokOf;
 show? : Str => u'Tok* +| d'LexErr;
-show? := _ -> lex? -> { Up(ts) |-> ts -> kinds -> inU ; Down(e) |-> e -> inD };
-main := ("a→b ↦ 「x」" -> show? | "\"a\\n\\u{3042}b\" 'c' '\\'' '\\u{1F600}'" -> show? | "x (* c *) y" -> show? | "① ⑳ 0xFF 1_000" -> show? | "(* open" -> show? | "\"open" -> show? | "'ab'" -> show? | "12ab" -> show? | "f\"a{x}{{\" f\"{" -> show? | "f\"a{f\"b{x}\"}c\"" -> show? | "a<b < c" -> lex? | "'\\u{D800}'" -> show?);
+show? := _ -> tryLex -> { Up(ts) |-> ts -> kinds -> inU ; Down(e) |-> e -> inD };
+main := ("a→b ↦ 「x」" -> show? | "\"a\\n\\u{3042}b\" 'c' '\\'' '\\u{1F600}'" -> show? | "x (* c *) y" -> show? | "① ⑳ 0xFF 1_000" -> show? | "(* open" -> show? | "\"open" -> show? | "'ab'" -> show? | "12ab" -> show? | "f\"a{x}{{\" f\"{" -> show? | "f\"a{f\"b{x}\"}c\"" -> show? | "a<b < c" -> tryLex | "'\\u{D800}'" -> show?);

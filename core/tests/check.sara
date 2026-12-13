@@ -27,7 +27,7 @@ def x := _ -> c |-> <(x | c) -> Def.Def> -> Group.Plain;
 inc := ("n" -> cvar | 1 -> cint) -> cadd -> clam "n";
 incSig := ("inc" | ("Int" -> con | "Int" -> con) -> fun);
 
-main := ( <inc -> def "inc", ("inc" -> cvar | 2 -> cint) -> capp -> def "main"> -> checkProgram? <> <incSig>
-        | <inc -> def "inc", ("inc" -> cvar | "a" -> cstr) -> capp -> def "main"> -> checkProgram? <> <incSig>
-        | <inc -> def "inc"> -> checkProgram? <> <>
-        | <("nothing" -> cvar | 1 -> cint) -> capp -> def "main"> -> checkProgram? <> <> );
+main := ( <inc -> def "inc", ("inc" -> cvar | 2 -> cint) -> capp -> def "main"> -> tryCheckProgram <> <incSig>
+        | <inc -> def "inc", ("inc" -> cvar | "a" -> cstr) -> capp -> def "main"> -> tryCheckProgram <> <incSig>
+        | <inc -> def "inc"> -> tryCheckProgram <> <>
+        | <("nothing" -> cvar | 1 -> cint) -> capp -> def "main"> -> tryCheckProgram <> <> );

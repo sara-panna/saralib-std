@@ -8,9 +8,9 @@ ks : Str*;
 ks := <"Up", "Down", "Red", "Green">;
 
 td : Str => Str;
-td := _ -> src |-> <preludeSrc, src> -> join "\n" -> lex? -> {
-  Up(ts) |-> ts -> parse? ks -> {
-    Up(ds) |-> ds -> tidy? -> { Up(d2) |-> "ok" ; Down(SyntaxErr(m | i)) |-> m } ;
+td := _ -> src |-> <preludeSrc, src> -> join "\n" -> tryLex -> {
+  Up(ts) |-> ts -> tryParse ks -> {
+    Up(ds) |-> ds -> tryTidy -> { Up(d2) |-> "ok" ; Down(SyntaxErr(m | i)) |-> m } ;
     Down(ParseErr(m | i)) |-> m
   } ;
   Down(LexErr(m | i)) |-> m
