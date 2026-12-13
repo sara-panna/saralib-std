@@ -35,7 +35,7 @@ within? lo hi := _ -> n |-> { (n < lo)? -> n -> inD ; (n > hi)? -> n -> inD ; el
 
 (* s が p で始まれば上。どちらも s を運ぶ *)
 startsWith? : Str => Str => u'Str +| d'Str;
-startsWith? p := _ -> s |-> s -> dropPrefix? p -> answerWith s;
+startsWith? p := _ -> s |-> s -> dropPrefix p? -> answerWith s;
 
 (* s のうち、残り rest の手前まで(rest は s の後ろの部分。読み進めたぶんを取り出す) *)
 before : Str => Str => Str;
@@ -49,31 +49,31 @@ positionIn src := _ -> rest |-> (src -> lenBytes) - (rest -> lenBytes);
 
 (* 英字(大文字、小文字) *)
 latin? : Char => u'Char +| d'Char;
-latin? := _ -> any? <charIn? 'A' 'Z', charIn? 'a' 'z'>;
+latin? := _ -> any <charIn 'A' 'Z'?, charIn 'a' 'z'?>?;
 
 (* 記号の区画(一般句読点から補助の矢印と記号まで、CJK の記号と句読点) *)
 symbolBlock? : Char => u'Char +| d'Char;
-symbolBlock? := _ -> any? <charIn? '\u{2000}' '\u{2BFF}', charIn? '\u{3000}' '\u{303F}'>;
+symbolBlock? := _ -> any <charIn '\u{2000}' '\u{2BFF}'?, charIn '\u{3000}' '\u{303F}'?>?;
 notSymbolBlock? : Char => u'Char +| d'Char;
 notSymbolBlock? := _ -> symbolBlock? -> flip;
 
 (* ASCII の外で、記号の区画でもない字(漢字、かななど) *)
 nonAsciiLetter? : Char => u'Char +| d'Char;
-nonAsciiLetter? := _ -> all? <charIn? '\u{80}' '\u{10FFFF}', notSymbolBlock?>;
+nonAsciiLetter? := _ -> all <charIn '\u{80}' '\u{10FFFF}'?, notSymbolBlock?>?;
 
 nameStart? : Char => u'Char +| d'Char;
-nameStart? := _ -> any? <latin?, same? '_', nonAsciiLetter?>;
+nameStart? := _ -> any <latin?, same '_'?, nonAsciiLetter?>?;
 
 nameCont? : Char => u'Char +| d'Char;
-nameCont? := _ -> any? <nameStart?, digit?, same? '\''>;
+nameCont? := _ -> any <nameStart?, digit?, same '\''?>?;
 
 (* 数の字句にくっつく字: 英数字と _ *)
 wordC? : Char => u'Char +| d'Char;
-wordC? := _ -> any? <digit?, same? '_', latin?>;
+wordC? := _ -> any <digit?, same '_'?, latin?>?;
 
 space? : Char => u'Char +| d'Char;
 (* 空白、タブ、CR、LF。CR には \r の書き方がないので \u{D} と書く *)
-space? := _ -> oneOf? <' ', '\t', '\u{D}', '\n'>;
+space? := _ -> oneOf <' ', '\t', '\u{D}', '\n'>?;
 notSpace? : Char => u'Char +| d'Char;
 notSpace? := _ -> space? -> flip;
 
@@ -96,11 +96,11 @@ symbols := <("|->" | "|->"), ("->?" | "->?"), ("->" | "->"), (":=" | ":="), ("=>
 
 (* 記号 w が s の先頭にあれば (字句 | w の後ろ) *)
 symHit? : Str => (Str | Str) => u'(Str | Str) +| d'();
-symHit? s := _ -> (w | t) |-> s -> dropPrefix? w -> { Up(r) |-> (t | r) -> inU ; Down |-> () -> inD };
+symHit? s := _ -> (w | t) |-> s -> dropPrefix w? -> { Up(r) |-> (t | r) -> inU ; Down |-> () -> inD };
 
 (* s の先頭の記号: (字句 | その後ろ) *)
 symbolAt? : Str => u'(Str | Str) +| d'();
-symbolAt? := _ -> s |-> symbols -> find? (symHit? s);
+symbolAt? := _ -> s |-> symbols -> find (symHit s?)?;
 
 (* ---- 数 ----
    くっついた英数字と _ を最後まで読んでから、形で意味を決める: 42、1_000_000、0xFF、0b1010、0o755 *)
@@ -113,16 +113,16 @@ digitRanges : (Char | Char | Int)*;
 digitRanges := <('0' | '9' | 0), ('A' | 'Z' | 10), ('a' | 'z' | 10)>;
 
 digitIn? : Char => (Char | Char | Int) => u'Int +| d'();
-digitIn? c := _ -> (lo | hi | v) |-> c -> charIn? lo hi -> { Up |-> v + (c -> stepsFrom lo) -> inU ; Down |-> () -> inD };
+digitIn? c := _ -> (lo | hi | v) |-> c -> charIn lo hi? -> { Up |-> v + (c -> stepsFrom lo) -> inU ; Down |-> () -> inD };
 
 digitValue? : Char => u'Int +| d'();
-digitValue? := _ -> c |-> digitRanges -> find? (digitIn? c);
+digitValue? := _ -> c |-> digitRanges -> find (digitIn c?)?;
 
 (* 1 字ずつ足す。_ は飛ばす。base に合わない字やあふれは Down *)
 addDigit : Int => (Char | u'Int +| d'()) => u'Int +| d'();
 addDigit base := _ -> (c | acc) |-> acc -> {
   Down |-> () -> inD ;
-  Up(v) |-> c -> same? '_' -> {
+  Up(v) |-> c -> same '_'? -> {
     Up |-> v -> inU ;
     Down |-> c -> digitValue? -> {
       Down |-> () -> inD ;
@@ -138,7 +138,7 @@ addDigit base := _ -> (c | acc) |-> acc -> {
 digits? : Int => Str => u'Int +| d'();
 digits? base := _ -> body |-> body -> unconsScalar? -> {
   Down |-> () -> inD ;
-  Up(c | rest) |-> c -> same? '_' -> {
+  Up(c | rest) |-> c -> same '_'? -> {
     Up |-> () -> inD ;
     Down |-> body -> scalars -> fold_left (0 -> inU) (addDigit base)
   }
@@ -149,27 +149,27 @@ basePrefixes : (Str | Int)*;
 basePrefixes := <("0x" | 16), ("0b" | 2), ("0o" | 8)>;
 
 basePrefix? : Str => (Str | Int) => u'(Int | Str) +| d'();
-basePrefix? w := _ -> (p | b) |-> w -> dropPrefix? p -> { Up(r) |-> (b | r) -> inU ; Down |-> () -> inD };
+basePrefix? w := _ -> (p | b) |-> w -> dropPrefix p? -> { Up(r) |-> (b | r) -> inU ; Down |-> () -> inD };
 
 (* 接頭辞から、何進か: (基数 | 中身)。接頭辞がなければ 10 進 *)
 prefixBase : Str => (Int | Str);
-prefixBase := _ -> w |-> basePrefixes -> find? (basePrefix? w) -> { Up(bw) |-> bw ; Down |-> (10 | w) };
+prefixBase := _ -> w |-> basePrefixes -> find (basePrefix w?)? -> { Up(bw) |-> bw ; Down |-> (10 | w) };
 
 number? : Str => u'Int +| d'();
-number? := _ -> prefixBase -> (base | body) |-> body -> digits? base;
+number? := _ -> prefixBase -> (base | body) |-> body -> digits base?;
 
 (* ---- 文字列と Char ---- *)
 
 notClose? : Char => u'Char +| d'Char;
-notClose? := _ -> same? '}' -> flip;
+notClose? := _ -> same '}'? -> flip;
 
 (* \u{HEX} の { の後ろ: (その字 | 残り) *)
 hexScalar? : Str => u'(Str | Str) +| d'Str;
-hexScalar? := _ -> body |-> body -> skipWhile notClose? -> r |-> r -> dropPrefix? "}" -> {
+hexScalar? := _ -> body |-> body -> skipWhile notClose? -> r |-> r -> dropPrefix "}"? -> {
   Down |-> "\\u{ が閉じていません" -> inD ;
-  Up(after) |-> body -> before r -> hex |-> hex -> scalars -> length -> within? 1 6 -> {
+  Up(after) |-> body -> before r -> hex |-> hex -> scalars -> length -> within 1 6? -> {
     Down |-> f"\\u{{{hex}}} は Unicode のスカラ値ではありません" -> inD ;
-    Up |-> hex -> digits? 16 -> {
+    Up |-> hex -> digits 16? -> {
       Down |-> f"\\u{{{hex}}} は Unicode のスカラ値ではありません" -> inD ;
       Up(n) |-> n -> fromCodePoint? -> {
         Up(c) |-> (c -> toStr | after) -> inU ;
@@ -186,14 +186,14 @@ escape? := _ -> s |-> s -> unconsScalar? -> {
   Up(e | rest) |-> {
     (e = 'n')? -> ("\n" | rest) -> inU ;
     (e = 't')? -> ("\t" | rest) -> inU ;
-    (e = 'u')? -> rest -> dropPrefix? "{" -> { Up(body) |-> body -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
+    (e = 'u')? -> rest -> dropPrefix "{"? -> { Up(body) |-> body -> hexScalar? ; Down |-> ("u" | rest) -> inU } ;
     else -> (s -> before rest | rest) -> inU
   }
 };
 
 (* 文字列の中で、特別な字(" \)でないか *)
 notStrSpecial? : Char => u'Char +| d'Char;
-notStrSpecial? := _ -> oneOf? <'"', '\\'> -> flip;
+notStrSpecial? := _ -> oneOf <'"', '\\'>? -> flip;
 
 (* " の後ろ: (中身の部品 | 閉じた後)。特別でない字の続きは、まとめて 1 つの部品にする *)
 strPieces? : Str => u'(Str* | Str) +| d'Str;
@@ -217,7 +217,7 @@ noChar := "Char の中身がありません('a' のように 1 字を書きま�
 
 (* 読んだ字 t が 1 字で、その後ろが ' か *)
 closeChar? : (Str | Str) => u'(Char | Str) +| d'Str;
-closeChar? := _ -> (t | r) |-> r -> dropPrefix? "'" -> {
+closeChar? := _ -> (t | r) |-> r -> dropPrefix "'"? -> {
   Down |-> oneChar -> inD ;
   Up(after) |-> t -> unconsScalar? -> {
     Up(c | more) |-> { (more = "")? -> (c | after) -> inU ; else -> oneChar -> inD } ;
@@ -239,16 +239,16 @@ charLit? := _ -> s |-> s -> unconsScalar? -> {
 
 (* コメントの中: 閉じた後の残り *)
 comment? : Str => u'Str +| d'Str;
-rec comment? := _ -> s |-> s -> dropPrefix? "*)" -> {
+rec comment? := _ -> s |-> s -> dropPrefix "*)"? -> {
   Up(r) |-> r -> inU ;
   Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> comment? ; Down |-> "コメントが閉じていません" -> inD }
 };
 
 (* 印の中: (閉じる記号の手前までの中身 | 印が閉じた後ろの残り)。inner は印の始まりの後ろ *)
 markEnd? : Str => Str => u'(Str | Str) +| d'Str;
-rec markEnd? inner := _ -> s |-> s -> dropPrefix? "#*)" -> {
+rec markEnd? inner := _ -> s |-> s -> dropPrefix "#*)"? -> {
   Up(r) |-> (inner -> before s | r) -> inU ;
-  Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> markEnd? inner ; Down |-> "(*# が #*) で閉じていません" -> inD }
+  Down |-> s -> unconsScalar? -> { Up(c | rest) |-> rest -> markEnd inner? ; Down |-> "(*# が #*) で閉じていません" -> inD }
 };
 
 (* 印の中の言葉: 前の空白を飛ばし、次の空白の手前まで *)
@@ -269,7 +269,7 @@ unclosedF := "f\"…\" が閉じていません";
 
 (* f"…" の中で、特別な字(" \ { })か *)
 fSpecial? : Char => u'Char +| d'Char;
-fSpecial? := _ -> oneOf? <'"', '\\', '{', '}'>;
+fSpecial? := _ -> oneOf <'"', '\\', '{', '}'>?;
 
 notFSpecial? : Char => u'Char +| d'Char;
 notFSpecial? := _ -> fSpecial? -> flip;
@@ -283,13 +283,13 @@ fPieces? := _ -> s |-> s -> skipWhile notFSpecial? -> r |-> s -> before r -> run
   Down |-> unclosedF -> inD ;
   Up(c | rest) |-> {
     (c = '"')? -> (<run> | () -> FStop.FEnd | r | rest) -> inU ;
-    (c = '\\')? -> rest -> escape? -> { Up(t | r2) |-> r2 -> fMore? run t ; Down(m) |-> m -> inD } ;
-    (c = '{')? -> rest -> dropPrefix? "{" -> {
-      Up(r2) |-> r2 -> fMore? run "{" ;
+    (c = '\\')? -> rest -> escape? -> { Up(t | r2) |-> r2 -> fMore run t? ; Down(m) |-> m -> inD } ;
+    (c = '{')? -> rest -> dropPrefix "{"? -> {
+      Up(r2) |-> r2 -> fMore run "{"? ;
       Down |-> (<run> | () -> FStop.FCode | r | rest) -> inU
     } ;
-    else -> rest -> dropPrefix? "}" -> {
-      Up(r2) |-> r2 -> fMore? run "}" ;
+    else -> rest -> dropPrefix "}"? -> {
+      Up(r2) |-> r2 -> fMore run "}"? ;
       Down |-> "f\"…\" の中で波括弧そのものを書くときは、}} と 2 つ重ねます" -> inD
     }
   }
@@ -365,9 +365,9 @@ type Kind := SpaceKind +| MarkKind Str +| CommentKind Str +| PercentKind +| FStr
 kindOf : (Char | Str) => Kind;
 kindOf := _ -> (c | s) |-> c -> space? -> {
   Up |-> () -> Kind.SpaceKind ;
-  Down |-> s -> dropPrefix? "(*" -> {
-    Up(r) |-> r -> dropPrefix? "#" -> { Up(inner) |-> inner -> Kind.MarkKind ; Down |-> r -> Kind.CommentKind } ;
-    Down |-> s -> dropPrefix? "f\"" -> {
+  Down |-> s -> dropPrefix "(*"? -> {
+    Up(r) |-> r -> dropPrefix "#"? -> { Up(inner) |-> inner -> Kind.MarkKind ; Down |-> r -> Kind.CommentKind } ;
+    Down |-> s -> dropPrefix "f\""? -> {
       Up(r) |-> r -> Kind.FStrKind ;
       Down |-> c -> nameStart? -> {
         Up |-> () -> Kind.NameKind ;
@@ -377,7 +377,7 @@ kindOf := _ -> (c | s) |-> c -> space? -> {
             (c = '"')? -> () -> Kind.StrKind ;
             (c = '\'')? -> () -> Kind.CharKind ;
             (c = '%')? -> () -> Kind.PercentKind ;
-            else -> c -> charIn? '①' '⑳' -> {
+            else -> c -> charIn '①' '⑳'? -> {
               Up |-> (c -> stepsFrom '①') + 1 -> Kind.HoleKind ;
               Down |-> s -> symbolAt? -> { Up(p) |-> p -> Kind.SymKind ; Down |-> () -> Kind.BadKind }
             }
@@ -390,7 +390,7 @@ kindOf := _ -> (c | s) |-> c -> space? -> {
 
 (* 名前の終わり: 末尾の ? は名前の一部(maximumBy? など) *)
 nameEnd : Str => Str;
-nameEnd := _ -> skipWhile nameCont? -> r |-> r -> dropPrefix? "?" -> { Up(x) |-> x ; Down(x) |-> x };
+nameEnd := _ -> skipWhile nameCont? -> r |-> r -> dropPrefix "?"? -> { Up(x) |-> x ; Down(x) |-> x };
 
 (* 字句を 1 つ読む: (種類 | 読んだ後の残り)。s はその字句から始まる残り、more は先頭の 1 字の後ろ *)
 read? : Str => Str => Kind => u'(Tok | Str) +| d'Str;
@@ -428,7 +428,7 @@ rec lexFrom? src core modes gap acc := _ -> s |-> modes -> whereOf -> {
         Up(r) |-> r -> lexFrom? src core modes spaced acc ;
         Down(m) |-> (m | s -> positionIn src) -> LexErr.LexErr -> inD
       } ;
-      MarkKind(inner) |-> inner -> markEnd? inner -> {
+      MarkKind(inner) |-> inner -> markEnd inner? -> {
         Up(body | r) |-> body -> markWord -> w |-> acc -> (:)? -> {
           Up(t | ts) |-> ("印(core など)は、ファイルの先頭(コードより前)に置きます" | s -> positionIn src) -> LexErr.LexErr -> inD ;
           Down |-> { (w = "core")? -> r -> lexFrom? src (() -> Header.CoreFile) modes spaced acc ; else -> (f"知らない印です: {w}" | s -> positionIn src) -> LexErr.LexErr -> inD }

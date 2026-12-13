@@ -38,7 +38,7 @@ dropSuffix? p := _ -> s |-> (s -> lenBytes | p -> lenBytes) -> (n | k) |-> (s | 
 
 (* 字が数字(0 から 9)か *)
 digit? : Char => u'Char +| d'Char;
-digit? := _ -> charIn? '0' '9';
+digit? := _ -> charIn '0' '9'?;
 
 (* 区切り sep をはさんでつなぐ *)
 join : Str => Str* => Str;

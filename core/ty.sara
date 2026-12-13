@@ -50,7 +50,7 @@ count : A* => Int;
 rec count := _ -> (:)? -> { Up(h | t) |-> (t -> count) + 1 ; Down |-> 0 };
 
 numeric? : Str => u'Str +| d'Str;
-numeric? := _ -> oneOf? numeric;
+numeric? := _ -> oneOf numeric?;
 
 
 nth? : Int => A* => u'A +| d'Missing;
@@ -110,7 +110,7 @@ kidsOf := _ -> {
 occurs? : Subst => Int* => Ty => u'Ty +| d'Ty;
 rec occurs? st n := _ -> t |-> t -> follow st -> p |-> p -> {
   TVar(m) |-> { (m = n)? -> t -> inU ; else -> t -> inD } ;
-  else |-> p -> kidsOf -> find? (occurs? st n) -> answerWith t
+  else |-> p -> kidsOf -> find (occurs st n?)? -> answerWith t
 };
 
 (* 下のレーンの並びの中から、名前が n の型を探す *)
@@ -130,24 +130,24 @@ and unifyCon? : (Str | Ty*) => (Str | Ty*) => Subst => u'Subst +| d'Clash
 and unifyAll? : Ty* => Ty* => Subst => u'Subst +| d'Clash
 and unifyLaneCon? : Ty* => Ty => Subst => u'Subst +| d'Clash;
 
-unify? a b := _ -> st |-> st -> unifyPruned? (a -> follow st) (b -> follow st);
+unify? a b := _ -> st |-> st -> unifyPruned (a -> follow st) (b -> follow st)?;
 unifyPruned? a b := _ -> st |-> a -> {
-  TVar(n) |-> st -> unifyVar? n b ;
+  TVar(n) |-> st -> unifyVar n b? ;
   else |-> b -> {
-    TVar(m) |-> st -> unifyVar? m a ;
+    TVar(m) |-> st -> unifyVar m a? ;
     TCon(m | ys) |-> a -> {
-      TCon(n | xs) |-> st -> unifyCon? (n | xs) (m | ys) ;
-      TLane(xs) |-> st -> unifyLaneCon? xs b ;
+      TCon(n | xs) |-> st -> unifyCon (n | xs) (m | ys)? ;
+      TLane(xs) |-> st -> unifyLaneCon xs b? ;
       else |-> () -> Clash.Clash -> inD
     } ;
     TList(y) |-> a -> { TList(x) |-> st -> unify? x y ; else |-> () -> Clash.Clash -> inD } ;
-    TFun(x2 | y2) |-> a -> { TFun(x1 | y1) |-> st -> unifyAll? <x1, y1> <x2, y2> ; else |-> () -> Clash.Clash -> inD } ;
-    TSum(x2 | y2) |-> a -> { TSum(x1 | y1) |-> st -> unifyAll? <x1, y1> <x2, y2> ; else |-> () -> Clash.Clash -> inD } ;
-    TTup(ys) |-> a -> { TTup(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll? xs ys ; else -> () -> Clash.Clash -> inD } ;
+    TFun(x2 | y2) |-> a -> { TFun(x1 | y1) |-> st -> unifyAll <x1, y1> <x2, y2>? ; else |-> () -> Clash.Clash -> inD } ;
+    TSum(x2 | y2) |-> a -> { TSum(x1 | y1) |-> st -> unifyAll <x1, y1> <x2, y2>? ; else |-> () -> Clash.Clash -> inD } ;
+    TTup(ys) |-> a -> { TTup(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ; else -> () -> Clash.Clash -> inD } ;
                         else |-> () -> Clash.Clash -> inD } ;
     TLane(ys) |-> a -> {
-      TLane(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll? xs ys ; else -> () -> Clash.Clash -> inD } ;
-      TCon(n | xs) |-> st -> unifyLaneCon? ys a ;
+      TLane(xs) |-> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ; else -> () -> Clash.Clash -> inD } ;
+      TCon(n | xs) |-> st -> unifyLaneCon ys a? ;
       else |-> () -> Clash.Clash -> inD
     } ;
     TGen(m) |-> a -> { TGen(n) |-> { (m = n)? -> st -> inU ; else -> () -> Clash.Clash -> inD } ; else |-> () -> Clash.Clash -> inD }
@@ -156,7 +156,7 @@ unifyPruned? a b := _ -> st |-> a -> {
 (* 同じ型変数どうしは合う。中に自分が出てくるなら合わない(無限の型になる) *)
 unifyVar? n t := _ -> st |-> t -> {
   TVar(m) |-> { (m = n)? -> st -> inU ; else -> st -> bindVar n t -> inU } ;
-  else |-> t -> occurs? st n -> { Up |-> () -> Clash.Clash -> inD ; Down |-> st -> bindVar n t -> inU }
+  else |-> t -> occurs st n? -> { Up |-> () -> Clash.Clash -> inD ; Down |-> st -> bindVar n t -> inU }
 };
 (* 引数を書かない 形 は、形 A の A がわからないもの *)
 unifyCon? a b := _ -> st |-> a -> (n | xs) |-> b -> (m | ys) |-> {
@@ -164,15 +164,15 @@ unifyCon? a b := _ -> st |-> a -> (n | xs) |-> b -> (m | ys) |-> {
     ((xs -> count) = 0)? -> st -> inU ;
     else -> {
       ((ys -> count) = 0)? -> st -> inU ;
-      else -> { ((xs -> count) = (ys -> count))? -> st -> unifyAll? xs ys ;
-                else -> <n, m> -> throughAll? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD } }
+      else -> { ((xs -> count) = (ys -> count))? -> st -> unifyAll xs ys? ;
+                else -> <n, m> -> throughAll numeric? ? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD } }
     }
   } ;
-  else -> <n, m> -> throughAll? numeric? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD }
+  else -> <n, m> -> throughAll numeric? ? -> { Up |-> st -> inU ; Down |-> () -> Clash.Clash -> inD }
 };
 unifyAll? xs ys := _ -> st |-> xs -> (:)? -> {
   Up(x | xr) |-> ys -> (:)? -> {
-    Up(y | yr) |-> st -> unify? x y ->? unifyAll? xr yr ;
+    Up(y | yr) |-> st -> unify? x y ->? unifyAll xr yr? ;
     Down |-> st -> inU
   } ;
   Down |-> st -> inU
@@ -199,18 +199,18 @@ sameKey? st a := _ -> b |-> (a -> follow st | b -> follow st) -> (x | y) |-> x -
   TVar(n) |-> y -> { TVar(m) |-> b -> inU ; else |-> b -> inD } ;
   TGen(n) |-> y -> { TGen(m) |-> { (n = m)? -> b -> inU ; else -> b -> inD } ; else |-> b -> inD } ;
   TCon(n | xs) |-> y -> {
-    TCon(m | ys) |-> { (n = m)? -> ys -> sameKeys? st xs -> answerWith b ; else -> b -> inD } ;
+    TCon(m | ys) |-> { (n = m)? -> ys -> sameKeys st xs? -> answerWith b ; else -> b -> inD } ;
     else |-> b -> inD
   } ;
   TList(p) |-> y -> { TList(q) |-> q -> sameKey? st p -> answerWith b ; else |-> b -> inD } ;
-  TFun(p | q) |-> y -> { TFun(r | s) |-> <r, s> -> sameKeys? st <p, q> -> answerWith b ; else |-> b -> inD } ;
-  TSum(p | q) |-> y -> { TSum(r | s) |-> <r, s> -> sameKeys? st <p, q> -> answerWith b ; else |-> b -> inD } ;
-  TTup(xs) |-> y -> { TTup(ys) |-> ys -> sameKeys? st xs -> answerWith b ; else |-> b -> inD } ;
-  TLane(xs) |-> y -> { TLane(ys) |-> ys -> sameKeys? st xs -> answerWith b ; else |-> b -> inD }
+  TFun(p | q) |-> y -> { TFun(r | s) |-> <r, s> -> sameKeys st <p, q>? -> answerWith b ; else |-> b -> inD } ;
+  TSum(p | q) |-> y -> { TSum(r | s) |-> <r, s> -> sameKeys st <p, q>? -> answerWith b ; else |-> b -> inD } ;
+  TTup(xs) |-> y -> { TTup(ys) |-> ys -> sameKeys st xs? -> answerWith b ; else |-> b -> inD } ;
+  TLane(xs) |-> y -> { TLane(ys) |-> ys -> sameKeys st xs? -> answerWith b ; else |-> b -> inD }
 };
 (* 同じ長さで、前から 1 つずつ同じなら上 *)
 sameKeys? st xs := _ -> ys |-> {
-  ((xs -> count) = (ys -> count))? -> ys -> zip xs -> throughAll? (pairSame? st) -> answerWith ys ;
+  ((xs -> count) = (ys -> count))? -> ys -> zip xs -> throughAll (pairSame st?)? -> answerWith ys ;
   else -> ys -> inD
 };
 pairSame? st := _ -> (y | x) |-> y -> sameKey? st x;
@@ -264,7 +264,7 @@ laneFitsEach? : Ty* => Ty* => Subst => u'Subst +| d'Problem;
 rec laneFitsEach? ws gs := _ -> st |-> gs -> (:)? -> {
   Up(g | rest) |-> g -> unbound? st -> {
     Up |-> st -> laneFitsEach? ws rest ;
-    Down |-> ws -> find? (headSame? st g) -> {
+    Down |-> ws -> find (headSame st g?)? -> {
       Up(w) |-> st -> unifyOr? w g ->? laneFitsEach? ws rest ;
       Down |-> ws -> (:)? -> {
         Up(w | others) |-> others -> (:)? -> {
@@ -281,7 +281,7 @@ laneFits? : Ty => Ty => Subst => u'Subst +| d'Problem;
 laneFits? want got := _ -> st |-> st -> laneFitsEach? (want -> lanesOf st) (got -> lanesOf st);
 
 lowerFits? : Ty => Ty => Subst => u'Subst +| d'Problem;
-lowerFits? wd gd := _ -> st |-> <wd, gd> -> find? (unbound? st) -> {
+lowerFits? wd gd := _ -> st |-> <wd, gd> -> find (unbound? st)? -> {
   Up |-> st -> unifyOr? wd gd ;
   Down |-> st -> laneFits? wd gd
 };
@@ -307,7 +307,7 @@ rec gatherSums? : Ty => Ty* => Ty* => Subst => u'(Ty* | Subst) +| d'Problem
 and gatherAfter? : Ty => Ty* => Ty => Ty* => Subst => u'(Ty* | Subst) +| d'Problem;
 gatherSums? up downs ts := _ -> st |-> ts -> (:)? -> {
   Up(t | rest) |-> t -> follow st -> {
-    TSum(u | d) |-> st -> unifyOr? up u ->? gatherAfter? up downs d rest ;
+    TSum(u | d) |-> st -> unifyOr? up u ->? gatherAfter up downs d rest? ;
     else |-> st -> gatherSums? up downs rest
   } ;
   Down |-> (downs | st) -> inU
@@ -339,7 +339,7 @@ joinSums? ts r up down := _ -> (downs | st) |-> downs -> (:)? -> {
 (* 枝の型 ts を 1 つにまとめて、r にする。up と down は、2 レールのときに使う型変数 *)
 join? : Ty* => Ty => Ty => Ty => Subst => u'Subst +| d'Problem;
 join? ts r up down := _ -> st |-> ts -> drop (unbound? st) -> known |-> known -> (:)? -> {
-  Up(k | ks) |-> known -> throughAll? (twoRail? st) -> {
+  Up(k | ks) |-> known -> throughAll (twoRail st?)? -> {
     Up |-> st -> gatherSums? up <> known ->? joinSums? ts r up down ;
     Down |-> st -> unifyEach? k ts ->? unifyOr? r k
   } ;
