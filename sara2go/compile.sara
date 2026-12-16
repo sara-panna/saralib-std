@@ -1,7 +1,7 @@
 (* sara2go: ソースの文字列から、Go のソースまで。use sara2go.compile; で読む。
    sara2core(core.lex、core.parse、core.tidy、core.typing、core.lower)で Core にして、sara2go.gen で Go にする。
 
-   compile? stdSrc : Str => u'Str +| d'Str
+   tryCompile stdSrc : Str => u'Str +| d'Str
    - stdSrc は、標準(saralib-std の std/*.sara をつないだもの)の文字列。
      sara にはファイルの入出力がないので、ファイルを読んで文字列にするのは、呼ぶ側(sara2go.sh)の仕事。
    - 入力は、利用者のプログラムの文字列。
@@ -55,7 +55,7 @@ rec findMark mark src := _ -> rest |-> rest -> dropPrefix? mark -> {
 splitMark : Str => (Str | Str);
 splitMark src := src -> findMark coreMark src -> {
   Down |-> ("" | src) ;
-  Up(at) |-> slice src 0 at -> head |-> head -> lex? -> {
+  Up(at) |-> slice src 0 at -> head |-> head -> tryLex -> {
     Down |-> ("" | src) ;
     Up(ts) |-> ts -> (:)? -> {
       Up |-> ("" | src) ;
@@ -89,18 +89,23 @@ rec defsWhere lo hi := _ -> (:)? -> {
   Down |-> <>
 };
 
+(* 問いの名前 x? を付け替えるときは、呼び出しの終わりに ? を書く形(x -> in xs?)の頭の名前 x も付け替える。
+   標準が x を別に定義していないときだけ(そのときの頭の x は、x? を呼ぶ形でしか現れない) *)
+callStem? : Str* => Str => u'Str +| d'Str;
+callStem? theirs := _ -> n |-> n -> dropSuffix? "?" -> { Up(b) |-> b -> noneOf theirs? ; Down |-> n -> inD };
+
 (* 標準(prefixLen より前)と、利用者(それ以降)の両方で定義された名前 *)
 clashing : Int => (Decl Span)* => Str*;
 clashing prefixLen := _ -> ds |->
   ds -> defsWhere prefixLen (prefixLen + 1000000000) -> mine |->
   ds -> defsWhere 0 prefixLen -> theirs |->
-  mine -> keep (oneOf? theirs) -> dedupAll <>;
+  mine -> keep (in theirs?) -> dedupAll <> -> both |-> both ++ (both -> keep (callStem? theirs));
 
 (* 字句の単位で、names の名前を std_名前 にした文字列 *)
 renamePieces : Str* => Str => Int => Token* => Str*;
 rec renamePieces names src cur := _ -> (:)? -> {
   Up(tk | rest) |-> tk -> { Token(t | sp | g) |-> t -> {
-    NameTok(n) |-> n -> oneOf? names -> {
+    NameTok(n) |-> n -> in names? -> {
       Up |-> sp -> (a | b) |-> <slice src cur a, <"std_", n> -> concat> ++ (rest -> renamePieces names src b) ;
       Down |-> rest -> renamePieces names src cur
     } ;
@@ -110,7 +115,7 @@ rec renamePieces names src cur := _ -> (:)? -> {
 };
 
 renamed : Str* => Str => Str;
-renamed names src := src -> lex? -> { Up(ts) |-> ts -> renamePieces names src 0 -> concat ; Down |-> src };
+renamed names src := src -> tryLex -> { Up(ts) |-> ts -> renamePieces names src 0 -> concat ; Down |-> src };
 
 (* ---- 型の表(名前 | 型を書いた文字列)。生成した Go の関数の上に、コメントで書く ---- *)
 
@@ -125,13 +130,13 @@ type Outcome := BuiltGo Str +| Clashes Str* +| StoppedAt Str;
 build : Int => Str => Str => Str => Outcome;
 build check header stdSrc := _ -> body |->
   <header, preludeSrc, stdSrc, ""> -> join "\n" -> prefix |->
-  <prefix, body> -> concat -> src |-> src -> lex? -> {
-    Up(ts) |-> ts -> parse? outerCtors -> {
+  <prefix, body> -> concat -> src |-> src -> tryLex -> {
+    Up(ts) |-> ts -> tryParse outerCtors -> {
       Up(ds0) |-> { (check = 1)? -> ds0 -> clashing (prefix -> lenBytes) ; else -> <> } -> clashes |-> clashes -> (:)? -> {
         Up |-> clashes -> Outcome.Clashes ;
-        Down |-> ds0 -> tidy? -> {
-          Up(ds) |-> ds -> typeCheck? -> {
-            Up(nts) |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> sums |-> ds -> ctorsFrom? als sums 1 -> {
+        Down |-> ds0 -> tryTidy -> {
+          Up(ds) |-> ds -> tryTypeCheck -> {
+            Up(nts) |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> sums |-> ds -> tryCtorsFrom als sums 1 -> {
               Up(cs) |-> ds -> lowerProgram nts -> goProgram (cs -> map ctorTriple) (ds -> keep sigOf?) -> Outcome.BuiltGo ;
               Down(TypeErr(m | i)) |-> located src prefix i m -> Outcome.StoppedAt
             } ;
@@ -145,8 +150,8 @@ build check header stdSrc := _ -> body |->
     Down(LexErr(m | i)) |-> located src prefix i m -> Outcome.StoppedAt
   };
 
-compile? : Str => Str => u'Str +| d'Str;
-compile? stdSrc := _ -> userSrc |-> userSrc -> splitMark -> (header | body) |-> body -> build 1 header stdSrc -> {
+tryCompile : Str => Str => u'Str +| d'Str;
+tryCompile stdSrc := _ -> userSrc |-> userSrc -> splitMark -> (header | body) |-> body -> build 1 header stdSrc -> {
   BuiltGo(g) |-> g -> inU ;
   StoppedAt(m) |-> m -> inD ;
   Clashes(names) |-> body -> build 0 header (stdSrc -> renamed names) -> {

@@ -20,7 +20,7 @@ go run out/main.go out/sara_runtime.go
 |---|---|
 | `opt.sara` | Core から Core への書き換え(意味は変えない)。`use sara2go.opt;` の `optimize`。下の「読みやすさ」 |
 | `gen.sara` | Core(`core/types.sara` の `Group*`)から Go のソースを書く。`use sara2go.gen;` の `goProgram` |
-| `compile.sara` | ソースの文字列から Go のソースまで(フロントエンド + `gen.sara`)。`use sara2go.compile;` の `compile?` |
+| `compile.sara` | ソースの文字列から Go のソースまで(フロントエンド + `gen.sara`)。`use sara2go.compile;` の `tryCompile` |
 | `runtime.go` | 生成した Go が使うランタイム(値の表し方、演算、末尾呼び出し、表示)。ふつうの Go のファイルで、`go vet` できる |
 | `sara2go.sh` | ファイルの読み書きをする薄いスクリプト |
 | `tests/` | 差分テスト(`tests/run.sh`) |
@@ -120,7 +120,7 @@ COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 
 - `runtime.go` が定義する名前が、`gen.sara` の `reservedNames` に全部あること(生成した名前とかぶらないため)。
 - cotta の `sara2c/tests/*.sara`(隣にあれば)。大きな `core_eval.sara`(sara で書いた Core の評価器、606 行)と、`core_check.sara`(core の印つき)も含みます。
 
-2026-12-16 の時点で、77 項目すべて成功でした(cotta の 56 本、自前の 11 本、ゴールデン 2 本、コンパイルエラー 5 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
+2026-12-16 の時点で、78 項目すべて成功でした(cotta の 57 本、自前の 11 本、ゴールデン 2 本、コンパイルエラー 5 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
 生成した Go は、isara と比べた 69 本すべてで `go vet` の警告がありませんでした。
 
 ## できないこと、まだないもの
@@ -133,6 +133,6 @@ COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 
 - **標準の名前を利用者が定義したとき**は、標準の側の名前を `std_名前` に付け替えて読みます(自分のものが勝つ。標準の中からは標準のもの)。付け替えるのは、`type` の名前や構成子ではなく、定義の名前だけです。
 - **速さ**: 変換は、sara のフロントエンドを isara(木をたどるインタプリタ)で動かすので、数秒かかります(606 行で 4 秒ほど)。生成した Go は速く動きます。
 - 生成した Go は、値を `any` に入れて型を調べながら動きます(`add(acc, int64(2))` など)。整数を `int64` のまま持つような、型で絞った書き方にはしていません。
-  そのためには、式ごとの型が要ります。いまの `typeCheck?` は、構成子や腕の解決だけを返すので、`core/typing.sara` の拡張が先です。
+  そのためには、式ごとの型が要ります。いまの `tryTypeCheck` は、構成子や腕の解決だけを返すので、`core/typing.sara` の拡張が先です。
 - 生成した Go の `v`、`v2` のような名前は、コンパイラが作った名前(`%…`)です。sara の元の名前が残らない箇所があります。
 - 自分への末尾呼び出しをループにするのは、関数の中にクロージャがないときだけです(ループの変数が、クロージャに捕まって変わってしまうのを避けるため)。そうでないときは、`tail2(f, a, b)` を返します。

@@ -14,7 +14,7 @@ use core.types;
 
 dedupAll : A* => A* => A*;
 rec dedupAll seen := _ -> (:)? -> {
-  Up(h | t) |-> h -> oneOf? seen -> { Up |-> t -> dedupAll seen ; Down |-> (h | t -> dedupAll ((h | seen) -> (:))) -> (:) } ;
+  Up(h | t) |-> h -> in seen? -> { Up |-> t -> dedupAll seen ; Down |-> (h | t -> dedupAll ((h | seen) -> (:))) -> (:) } ;
   Down |-> <>
 };
 
@@ -156,7 +156,7 @@ rec fuseArms sarms sfb := _ -> (:)? -> {
 (* ガードの腕の本体が全部 Inject で、それで分岐する switch が続くとき、1 つのガードにする *)
 fuseGuardSwitch : Str => GArm* => Core => Arm* => Fallback => u'Core +| d'();
 fuseGuardSwitch x garms gfb sarms sfb :=
-  ((sarms -> refsArms) ++ (sfb -> refsFall)) -> used |-> x -> oneOf? used -> {
+  ((sarms -> refsArms) ++ (sfb -> refsFall)) -> used |-> x -> in used? -> {
     Up |-> () -> inD ;
     Down |-> (gfb | garms -> map (fn [ a |-> a -> { GArm(te | args | b | body) |-> body } ])) -> (g | bodies) |->
       (g | bodies) -> (:) -> allKeys? -> {
@@ -182,24 +182,24 @@ and pruneFall : Fallback => (Fallback | Str*);
 (* 枝(や腕)が受けた値 b を、本体 body がすぐ束として開くだけなら、(%payload | 開く名前を %payload に直した本体) *)
 markPayload : Str => Core => Str* => (Str | Core);
 markPayload b body fvb := body -> {
-  COpen(xs | e | k) |-> e -> { CVar(y) |-> { (y = b)? -> { (countOf b fvb = 1)? -> b -> oneOf? xs -> { Up |-> (b | body) ; Down |-> ("%payload" | (xs | "%payload" -> Core.CVar | k) -> Core.COpen) } ; else -> (b | body) } ; else -> (b | body) } ; else |-> (b | body) } ;
+  COpen(xs | e | k) |-> e -> { CVar(y) |-> { (y = b)? -> { (countOf b fvb = 1)? -> b -> in xs? -> { Up |-> (b | body) ; Down |-> ("%payload" | (xs | "%payload" -> Core.CVar | k) -> Core.COpen) } ; else -> (b | body) } ; else -> (b | body) } ; else |-> (b | body) } ;
   else |-> (b | body)
 };
 
 (* 枝やガードの腕が受ける名前 b と、その本体 body(整理済み)と、本体の名前 fvb から、(受ける名前 | 本体 | 腕の外に出る名前) *)
 binder : Str => Core => Str* => (Str | Core | Str*);
-binder b body fvb := b -> oneOf? fvb -> {
+binder b body fvb := b -> in fvb? -> {
   Up |-> markPayload b body fvb -> (b2 | body2) |-> (b2 | body2 | fvb -> without b) ;
   Down |-> ("_" | body | fvb)
 };
 
 prune := _ -> c |-> c -> {
   CVar(x) |-> (c | <x>) ;
-  CLet(x | v | k) |-> v -> prune -> (v2 | fv) |-> k -> prune -> (k2 | fk) |-> x -> oneOf? fk -> {
+  CLet(x | v | k) |-> v -> prune -> (v2 | fv) |-> k -> prune -> (k2 | fk) |-> x -> in fk? -> {
     Up |-> (((x | v2 | k2) -> Core.CLet) | fv ++ (fk -> without x)) ;
     Down |-> v2 -> pureValue? -> { Up |-> (k2 | fk) ; Down |-> ((("_" | v2 | k2) -> Core.CLet) | fv ++ fk) }
   } ;
-  CLam(x | b) |-> b -> prune -> (b2 | fb) |-> x -> oneOf? fb -> {
+  CLam(x | b) |-> b -> prune -> (b2 | fb) |-> x -> in fb? -> {
     Up |-> (((x | b2) -> Core.CLam) | fb -> without x) ;
     Down |-> ((("_" | b2) -> Core.CLam) | fb)
   } ;
@@ -210,7 +210,7 @@ prune := _ -> c |-> c -> {
   CProj(i | e) |-> e -> prune -> (e2 | fv) |-> (((i | e2) -> Core.CProj) | fv) ;
   CPrim(op | args) |-> args -> pruneAll -> (args2 | fv) |-> (((op | args2) -> Core.CPrim) | fv) ;
   COpen(xs | e | k) |-> e -> prune -> (e2 | fe) |-> k -> prune -> (k2 | fk) |->
-    xs -> map (fn [ n |-> n -> oneOf? fk -> { Up |-> n ; Down |-> "_" } ]) -> xs2 |->
+    xs -> map (fn [ n |-> n -> in fk? -> { Up |-> n ; Down |-> "_" } ]) -> xs2 |->
     ((((xs2 | e2 | k2) -> Core.COpen) | fe ++ (xs -> fold_left fk (fn [ (n | acc) |-> acc -> without n ])))) ;
   CSwitch(e | arms | fb) |-> e -> prune -> (e2 | fe) |-> arms -> pruneArms -> (arms2 | fa) |-> fb -> pruneFall -> (fb2 | ff) |->
     (((e2 | arms2 | fb2) -> Core.CSwitch) | fe ++ fa ++ ff) ;
@@ -233,7 +233,7 @@ pruneGuards := _ -> (:)? -> {
 };
 pruneFall := _ -> {
   Stop |-> (() -> Fallback.Stop | <>) ;
-  Fall(x | body) |-> body -> prune -> (body2 | fb) |-> x -> oneOf? fb -> {
+  Fall(x | body) |-> body -> prune -> (body2 | fb) |-> x -> in fb? -> {
     Up |-> (((x | body2) -> Fallback.Fall) | fb -> without x) ;
     Down |-> ((("_" | body2) -> Fallback.Fall) | fb)
   }
@@ -247,14 +247,14 @@ floated? := _ -> v |-> v -> { CLet(y | a | v2) |-> y -> dropPrefix? "%" -> { Up 
 (* let x = z in open xs x k(x は k で使わない)を、open xs z k にする。(開く名前 | k) *)
 openAliased? : Str => Core => u'(Str* | Core) +| d'Core;
 openAliased? x k := k -> {
-  COpen(xs | e | k2) |-> e -> { CVar(y) |-> { (y = x)? -> x -> oneOf? (k2 -> refs) -> { Up |-> k -> inD ; Down |-> x -> oneOf? xs -> { Up |-> k -> inD ; Down |-> (xs | k2) -> inU } } ; else -> k -> inD } ; else |-> k -> inD } ;
+  COpen(xs | e | k2) |-> e -> { CVar(y) |-> { (y = x)? -> x -> in (k2 -> refs)? -> { Up |-> k -> inD ; Down |-> x -> in xs? -> { Up |-> k -> inD ; Down |-> (xs | k2) -> inU } } ; else -> k -> inD } ; else |-> k -> inD } ;
   else |-> k -> inD
 };
 
 (* 関数 fn p |-> (let x = p in k) の p が %… で k に出てこなければ、fn x |-> k にする。(x | k) *)
 paramNamed? : Str => Core => u'(Str | Core) +| d'Core;
 paramNamed? p b := p -> dropPrefix? "%" -> {
-  Up |-> b -> { CLet(x | v | k) |-> v -> { CVar(y) |-> { (y = p)? -> p -> oneOf? (k -> refs) -> { Up |-> b -> inD ; Down |-> (x | k) -> inU } ; else -> b -> inD } ; else |-> b -> inD } ; else |-> b -> inD } ;
+  Up |-> b -> { CLet(x | v | k) |-> v -> { CVar(y) |-> { (y = p)? -> p -> in (k -> refs)? -> { Up |-> b -> inD ; Down |-> (x | k) -> inU } ; else -> b -> inD } ; else |-> b -> inD } ; else |-> b -> inD } ;
   Down |-> b -> inD
 };
 
@@ -264,7 +264,7 @@ headOk? x := _ -> h |-> h -> { CVar(y) |-> { (y = x)? -> h -> inD ; else -> h ->
 
 (* 名前 x が、名前の並び rs のどれかなら上 *)
 hit? : Str* => Str => u'Str +| d'Str;
-hit? rs := _ -> n |-> n -> oneOf? rs -> { Up |-> n -> inU ; Down |-> n -> inD };
+hit? rs := _ -> n |-> n -> in rs? -> { Up |-> n -> inU ; Down |-> n -> inD };
 
 (* (名前 | 式) の並びを、let の連なりにして、最後に k *)
 letsOf : Core => (Str | Core)* => Core;

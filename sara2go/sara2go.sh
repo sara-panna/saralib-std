@@ -45,7 +45,7 @@ esc() { sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
   if [ $std = 1 ]; then cat "$SARALIB"/std/*.sara | esc; fi
   printf '";\n\nuserSrc := "'
   esc < "$src"
-  printf '";\n\nmain := compile? stdSrc userSrc;\n'
+  printf '";\n\nmain := tryCompile stdSrc userSrc;\n'
 } > "$TMP/driver.sara"
 
 "$ISARA" "$TMP/driver.sara" > "$TMP/result" 2> "$TMP/err"

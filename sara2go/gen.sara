@@ -84,7 +84,7 @@ charLit k := <"Char(", k -> showInt, ")"> -> concat;
    逆にたどれるので、ちがう名前が同じにならない *)
 mangleOne : Char* => Char => Str;
 mangleOne rest := _ -> ch |-> ch -> codePoint -> c |-> {
-  (c = 95)? -> rest -> (:)? -> { Up(n | r) |-> n -> codePoint -> oneOf? <113, 112, 99, 120, 95> -> { Up |-> "__" ; Down |-> "_" } ; Down |-> "_" } ;
+  (c = 95)? -> rest -> (:)? -> { Up(n | r) |-> n -> codePoint -> in <113, 112, 99, 120, 95>? -> { Up |-> "__" ; Down |-> "_" } ; Down |-> "_" } ;
   (c = 63)? -> "_q" ;
   (c = 39)? -> "_p" ;
   (c = 37)? -> "_c" ;
@@ -125,7 +125,7 @@ tempLike? := _ -> s |-> s -> scalars -> map codePoint -> (:)? -> {
 
 (* 大域や局所の名前に使う Go の名前(予約語と、一時変数の形は避ける) *)
 goIdent : Str => Str;
-goIdent := _ -> n |-> n -> mangle -> m |-> m -> oneOf? reservedNames -> {
+goIdent := _ -> n |-> n -> mangle -> m |-> m -> in reservedNames? -> {
   Up |-> <m, "__"> -> concat ;
   Down |-> m -> tempLike? -> { Up |-> <m, "_"> -> concat ; Down |-> m }
 };
@@ -136,9 +136,9 @@ localBase := _ -> x |-> x -> dropPrefix? "%" -> { Up |-> "v" ; Down |-> x -> goI
 
 (* taken と fixed にない名前を探す: base、base2、base3 … *)
 pickName : Str* => Str* => Str => Int => Str;
-rec pickName taken fixed base i := { (i = 1)? -> base ; else -> <base, i -> showInt> -> concat } -> cand |-> cand -> oneOf? taken -> {
+rec pickName taken fixed base i := { (i = 1)? -> base ; else -> <base, i -> showInt> -> concat } -> cand |-> cand -> in taken? -> {
   Up |-> pickName taken fixed base (i + 1) ;
-  Down |-> cand -> oneOf? fixed -> { Up |-> pickName taken fixed base (i + 1) ; Down |-> cand }
+  Down |-> cand -> in fixed? -> { Up |-> pickName taken fixed base (i + 1) ; Down |-> cand }
 };
 
 (* ---- 結果の行き先 ---- *)
@@ -295,7 +295,7 @@ boolTest? t args := t -> {
 (* 同じ (和の番号 | タグ) の枝は、最初の 1 つだけ(Go の switch は同じ case を許さない) *)
 dedupArms : (Int | Int)* => Arm* => Arm*;
 rec dedupArms seen := _ -> (:)? -> {
-  Up(a | rest) |-> a -> { Arm(s | t | b | body) |-> (s | t) -> oneOf? seen -> {
+  Up(a | rest) |-> a -> { Arm(s | t | b | body) |-> (s | t) -> in seen? -> {
     Up |-> rest -> dedupArms seen ;
     Down |-> (a | rest -> dedupArms (((s | t) | seen) -> (:))) -> (:)
   } } ;
@@ -440,7 +440,7 @@ and evtsGuards : Str* => Int => GArm* => Evt*
 and evtsFall : Str* => Int => Fallback => Evt*;
 
 evts bound tl := _ -> c |-> c -> {
-  CApp(f | a) |-> c -> spine -> (h | args) |-> h -> { CVar(x) |-> x -> oneOf? bound -> { Up |-> "" ; Down |-> x } ; else |-> "" } -> name |->
+  CApp(f | a) |-> c -> spine -> (h | args) |-> h -> { CVar(x) |-> x -> in bound? -> { Up |-> "" ; Down |-> x } ; else |-> "" } -> name |->
     <(tl | name | args -> length) -> Evt.Evt> ++ (args -> evtsAll bound) ++ (h -> { CVar |-> <> ; else |-> h -> evts bound 0 }) ;
   CLet(x | v | k) |-> (v -> evts bound 0) ++ (k -> evts ((x | bound) -> (:)) tl) ;
   CTuple(xs) |-> xs -> evtsAll bound ;
@@ -592,7 +592,7 @@ genLam cx p x b := { (x = "_")? -> ("_" | cx) ; else -> cx -> bindNew x } -> (g 
 
 (* 大域の関数 g を、引数の数ちょうどで呼ぶ式。「あとで呼ぶ」印を返しうる関数は、run で包む *)
 callExpr : Cx => Str => Str => Str* => Str;
-callExpr cx x g es := <g, "(", es -> join ", ", ")"> -> concat -> call |-> x -> oneOf? (cx -> cxThunky) -> { Up |-> <"run(", call, ")"> -> concat ; Down |-> call };
+callExpr cx x g es := <g, "(", es -> join ", ", ")"> -> concat -> call |-> x -> in (cx -> cxThunky)? -> { Up |-> <"run(", call, ")"> -> concat ; Down |-> call };
 
 (* 末尾でない位置の直接呼び。(前に置く文 | 式)。引数の数がちょうどでなければ Down *)
 genDirect cx p c := c -> spine -> (h | args) |-> h -> {
@@ -608,7 +608,7 @@ genTailApp cx p c := c -> spine -> (h | args) |-> h -> {
   CVar(x) |-> directInfo cx x -> {
     Up(g | n | gid) |-> args -> length -> k |-> { (k = n)? -> args -> genAtoms cx p 1 -> (pre | es) |-> pre ++ (cx -> cxSelf -> lookup? x -> {
         Up(params) |-> selfAssign params es ;
-        Down |-> x -> oneOf? (cx -> cxLeaf) -> {
+        Down |-> x -> in (cx -> cxLeaf)? -> {
           Up |-> <<"return ", g, "(", es -> join ", ", ")"> -> concat> ;
           Down |-> <<"return tail", n -> showInt, "(", g, ", ", es -> join ", ", ")"> -> concat>
         }
@@ -770,7 +770,7 @@ nonLam? := _ -> it |-> it -> itemCore -> isLam? -> { Up |-> it -> inD ; Down |->
 (* main と、関数でない定義から、たどれる名前 *)
 reach : (Str | Core)* => Str* => Str* => Str*;
 rec reach tbl seen := _ -> (:)? -> {
-  Up(n | rest) |-> n -> oneOf? seen -> {
+  Up(n | rest) |-> n -> in seen? -> {
     Up |-> rest -> reach tbl seen ;
     Down |-> tbl -> lookup? n -> {
       Up(c) |-> ((c -> refs) ++ rest) -> reach tbl ((n | seen) -> (:)) ;
@@ -784,7 +784,7 @@ rec reach tbl seen := _ -> (:)? -> {
 keepIt : Str* => DefItem => u'DefItem +| d'DefItem;
 keepIt seen := _ -> it |-> it -> itemCore -> isLam? -> {
   Down |-> it -> inU ;
-  Up |-> it -> itemName -> oneOf? seen -> { Up |-> it -> inU ; Down |-> it -> inD }
+  Up |-> it -> itemName -> in seen? -> { Up |-> it -> inU ; Down |-> it -> inD }
 };
 
 keepItems : DefItem* => DefItem*;
@@ -837,16 +837,16 @@ nonTailName? : Evt => u'Str +| d'Evt;
 nonTailName? := _ -> e |-> e -> { Evt(tl | name | argc) |-> { (tl = 0)? -> { (name = "")? -> e -> inD ; else -> name -> inU } ; else -> e -> inD } };
 
 (* 同じ rec の組の関数 *)
-sameGroup : (Str | Int)* => Int => Str => u'Str +| d'Str;
-sameGroup gids gid := _ -> t |-> gids -> lookup? t -> { Up(g) |-> { (g = gid)? -> t -> inU ; else -> t -> inD } ; Down |-> t -> inD };
+sameGroup? : (Str | Int)* => Int => Str => u'Str +| d'Str;
+sameGroup? gids gid := _ -> t |-> gids -> lookup? t -> { Up(g) |-> { (g = gid)? -> t -> inU ; else -> t -> inD } ; Down |-> t -> inD };
 
 mkFn : (Str | Int)* => (Str | Int)* => Str => Core => Int => Fn;
 mkFn arities gids n c gid := c -> peel 4 -> (ps | body) |-> ps -> length -> ar |-> (n | 0 | gid | <> | c | <> | <> | 0 | 0) -> Fn.Fn -> zero |-> {
   (n = "main")? -> zero ;
   else -> { (ar = 0)? -> zero ;
     else -> body -> evts ps 1 -> es |-> es -> keep tailEvt? -> map (tailKind arities) -> tails |-> es -> keep nonTailName? -> nts |-> body -> lamsIn -> lm |->
-      n -> oneOf? tails -> { Up |-> { (lm = 0)? -> 1 ; else -> 0 } ; Down |-> 0 } -> lp |->
-      { (gid = 0)? -> 0 ; else -> nts -> keep (sameGroup gids gid) -> (:)? -> { Up |-> 1 ; Down |-> 0 } } -> ct |->
+      n -> in tails? -> { Up |-> { (lm = 0)? -> 1 ; else -> 0 } ; Down |-> 0 } -> lp |->
+      { (gid = 0)? -> 0 ; else -> nts -> keep (sameGroup gids gid?) -> (:)? -> { Up |-> 1 ; Down |-> 0 } } -> ct |->
       (n | ar | gid | ps | body | tails | nts | lp | ct) -> Fn.Fn
   }
 };
@@ -864,7 +864,7 @@ leaf? := _ -> f |-> f -> funcFn? -> { Down |-> f -> inD ; Up |-> f -> otherTails
 
 (* 「あとで呼ぶ」印を返しうる関数: 末尾で、わからないものを呼ぶか、leaf でない関数を呼ぶ *)
 notLeaf? : Str* => Str => u'Str +| d'Str;
-notLeaf? leafNames := _ -> t |-> { (t = "")? -> t -> inU ; else -> t -> oneOf? leafNames -> { Up |-> t -> inD ; Down |-> t -> inU } };
+notLeaf? leafNames := _ -> t |-> { (t = "")? -> t -> inU ; else -> t -> in leafNames? -> { Up |-> t -> inD ; Down |-> t -> inU } };
 
 thunky? : Str* => Fn => u'Fn +| d'Fn;
 thunky? leafNames := _ -> f |-> f -> funcFn? -> { Down |-> f -> inD ; Up |-> f -> otherTails -> keep (notLeaf? leafNames) -> (:)? -> { Up |-> f -> inU ; Down |-> f -> inD } };
@@ -912,18 +912,14 @@ ctorLine : (Int | Int | Str) => Str;
 ctorLine := _ -> (s | t | n) |-> <(s * 256 + t) -> showInt, ": ", n -> goQuote, ","> -> concat;
 
 usedCtor? : (Int | Int)* => (Int | Int | Str) => u'(Int | Int | Str) +| d'(Int | Int | Str);
-usedCtor? keys := _ -> c |-> c -> (s | t | n) |-> (s | t) -> oneOf? keys -> { Up |-> c -> inU ; Down |-> c -> inD };
+usedCtor? keys := _ -> c |-> c -> (s | t | n) |-> (s | t) -> in keys? -> { Up |-> c -> inU ; Down |-> c -> inD };
 
 sumOf : (Int | Int | Str) => Int;
 sumOf := _ -> (s | t | n) |-> s;
 
-(* 整数 s と同じ *)
-same? : Int => Int => u'Int +| d'Int;
-same? s := _ -> x |-> { (x = s)? -> x -> inU ; else -> x -> inD };
-
 (* 和ごとの構成子の数: (和の番号 | 数) *)
 countOfSum : (Int | Int | Str)* => Int => (Int | Int);
-countOfSum ctors s := (s | ctors -> map sumOf -> keep (same? s) -> length);
+countOfSum ctors s := (s | ctors -> map sumOf -> keep (same s?) -> length);
 
 sumSizes : (Int | Int | Str)* => (Int | Int)*;
 sumSizes := _ -> ctors |-> ctors -> map sumOf -> dedupAll <> -> map (countOfSum ctors);
@@ -960,7 +956,7 @@ goProgram ctors sigs gs := gs -> flatten -> keepItems -> map optItem -> ks |->
   (gl | <> | reservedNames ++ goNames ++ (constNames -> map constGo) | thunkyNames | leafNames | <> | (constNames | ctors -> sumSizes)) -> Cx.Cx -> cx |->
   fns -> keep valueFn? -> values |-> fns -> keep funcFn? -> funcs |->
   <"// ---- ここから sara2go が書いたもの(gen.sara)----">
-    ++ ("main" -> oneOf? (fns -> map fnName) -> { Up |-> <"const hasMain = true"> ; Down |-> <"const hasMain = false", "var mainValue any"> })
+    ++ ("main" -> in (fns -> map fnName)? -> { Up |-> <"const hasMain = true"> ; Down |-> <"const hasMain = false", "var mainValue any"> })
     ++ { (constNames = <>)? -> <> ; else -> <"", "const ("> ++ (constNames -> map constLine) ++ <")"> }
     ++ (values -> map (fn [ f |-> (sigComment sigs (f -> fnName)) ++ <<"var ", globalGo cx (f -> fnName), " any"> -> concat> ]) -> joinAll)
     ++ <"var ctorNames = map[int]string{"> ++ (usedCtors -> map ctorLine) ++ <"}", "">
