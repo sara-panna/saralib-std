@@ -1,0 +1,30 @@
+// ---- ここから sara2go が書いたもの(gen.sara)----
+const hasMain = true
+
+var mainValue any
+var ctorNames = map[int]string{}
+
+// loop : Int => Int => Int
+func loop(acc, n any) any {
+	for {
+		if equal(n, int64(0)) {
+			return acc
+		}
+		v := sub(n, int64(1))
+		acc, n = add(acc, int64(2)), v
+		continue
+	}
+}
+
+// sumList : Int* => Int
+func sumList(v any) any {
+	defer enter()()
+	if h, t, ok := unconsPair(v); ok {
+		return add(h, sumList(t))
+	}
+	return int64(0)
+}
+
+func defineAll() {
+	mainValue = Tuple{loop(int64(0), int64(10)), sumList(mkList(int64(1), int64(2), int64(3)))}
+}

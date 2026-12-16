@@ -12,6 +12,7 @@
 | `std/lang/` | types for handling languages |
 | `core/` | Core, the small language sara is lowered to (its definition and checker), and the sara front end written in sara: reading (`core.lex`, `core.parse`), name checks (`core.tidy`), the type check (`core.typing`) and lowering to Core (`core.lower`) |
 | `eval/` | the evaluator for Core |
+| `sara2go/` | the Go backend, written in sara: Core to a single Go file (`gen.sara`), the whole sara to Go pipeline (`compile.sara`), the Go runtime, and differential tests against isara |
 
 ## Use
 

@@ -1,0 +1,321 @@
+(* sara2go: Core から Core への書き換え。use sara2go.opt; で読む。意味は変えない。生成する Go を読みやすくするためのもの。
+
+   optimize : Core => Core
+   1. (fn x |-> b) a を、let x = a in b にする(関数を作って呼ぶ必要はない。評価の順も同じ)
+   2. let x = (ガード。腕の本体は全部 Up や Down のような構成子を作る) in (x で分岐する switch) を、
+      ガードの腕の中に分岐の枝を入れた 1 つのガードにする(作ってすぐ分解、をやめる)
+   3. 使われない名前(let、関数の引数、枝や束を受ける名前)は、名前を _ にする。使われない let の値が、
+      変数や定数や関数のように評価しても何も起きないものなら、let ごと消す
+   4. 枝やガードの腕が受けた値を、すぐ束として開くだけのときは、受ける名前を %payload にする(Go に直すとき、束を作らずに開く目印)。 *)
+
+use core.types;
+
+(* ---- 部品 ---- *)
+
+dedupAll : A* => A* => A*;
+rec dedupAll seen := _ -> (:)? -> {
+  Up(h | t) |-> h -> oneOf? seen -> { Up |-> t -> dedupAll seen ; Down |-> (h | t -> dedupAll ((h | seen) -> (:))) -> (:) } ;
+  Down |-> <>
+};
+
+joinAll : (A*)* => A*;
+rec joinAll := _ -> (:)? -> { Up(h | t) |-> h ++ (t -> joinAll) ; Down |-> <> };
+
+without : Str => Str* => Str*;
+without x := _ -> keep (fn [ n |-> { (n = x)? -> n -> inD ; else -> n -> inU } ]);
+
+countOf : Str => Str* => Int;
+countOf x := _ -> keep (fn [ n |-> { (n = x)? -> n -> inU ; else -> n -> inD } ]) -> length;
+
+(* 評価しても何も起きないもの(変数、定数、関数、それらを組み合わせた束やリストや構成子の値) *)
+rec pureValue? : Core => u'Core +| d'Core
+and allPure? : Core* => u'Core* +| d'Core*;
+
+pureValue? := _ -> c |-> c -> {
+  CVar |-> c -> inU ; CInt |-> c -> inU ; CStr |-> c -> inU ; CChar |-> c -> inU ; CLam |-> c -> inU ;
+  CTuple(xs) |-> xs -> allPure? -> { Up |-> c -> inU ; Down |-> c -> inD } ;
+  CList(xs) |-> xs -> allPure? -> { Up |-> c -> inU ; Down |-> c -> inD } ;
+  CInject(s | t | e) |-> e -> pureValue? -> { Up |-> c -> inU ; Down |-> c -> inD } ;
+  else |-> c -> inD
+};
+allPure? := _ -> xs |-> xs -> (:)? -> {
+  Up(h | t) |-> h -> pureValue? -> { Up |-> t -> allPure? -> { Up |-> xs -> inU ; Down |-> xs -> inD } ; Down |-> xs -> inD } ;
+  Down |-> xs -> inU
+};
+
+(* ---- 式の中に書かれた名前(局所の名前と同じ名前も含む、多めの見積もり) ---- *)
+
+rec refs : Core => Str*
+and refsAll : Core* => Str*
+and refsArms : Arm* => Str*
+and refsGuards : GArm* => Str*
+and refsFall : Fallback => Str*;
+
+refs := _ -> {
+  CVar(x) |-> <x> ;
+  CLet(x | v | k) |-> (v -> refs) ++ (k -> refs) ;
+  CApp(f | a) |-> (f -> refs) ++ (a -> refs) ;
+  CTuple(xs) |-> xs -> refsAll ;
+  CList(xs) |-> xs -> refsAll ;
+  CInject(s | t | e) |-> e -> refs ;
+  CSwitch(e | arms | fb) |-> (e -> refs) ++ (arms -> refsArms) ++ (fb -> refsFall) ;
+  CProj(i | e) |-> e -> refs ;
+  COpen(xs | e | k) |-> (e -> refs) ++ (k -> refs) ;
+  CLam(x | b) |-> b -> refs ;
+  CPrim(op | args) |-> args -> refsAll ;
+  CGuard(arms | fb) |-> (arms -> refsGuards) ++ (fb -> refs) ;
+  else |-> <>
+};
+refsAll := _ -> (:)? -> { Up(h | t) |-> (h -> refs) ++ (t -> refsAll) ; Down |-> <> };
+refsArms := _ -> (:)? -> { Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> (body -> refs) ++ (t -> refsArms) } ; Down |-> <> };
+refsGuards := _ -> (:)? -> { Up(a | t) |-> a -> { GArm(te | args | b | body) |-> (args -> refsAll) ++ (body -> refs) ++ (t -> refsGuards) } ; Down |-> <> };
+refsFall := _ -> { Fall(x | b) |-> b -> refs ; Stop |-> <> };
+
+(* ---- 式の中で束縛される名前(let、関数の引数、枝や腕や束を受ける名前) ---- *)
+
+rec bindersIn : Core => Str*
+and bindersAll : Core* => Str*
+and bindersArms : Arm* => Str*
+and bindersGuards : GArm* => Str*
+and bindersFall : Fallback => Str*;
+
+bindersIn := _ -> {
+  CLet(x | v | k) |-> (x | (v -> bindersIn) ++ (k -> bindersIn)) -> (:) ;
+  CLam(x | b) |-> (x | b -> bindersIn) -> (:) ;
+  CApp(f | a) |-> (f -> bindersIn) ++ (a -> bindersIn) ;
+  CTuple(xs) |-> xs -> bindersAll ;
+  CList(xs) |-> xs -> bindersAll ;
+  CInject(s | t | e) |-> e -> bindersIn ;
+  CSwitch(e | arms | fb) |-> (e -> bindersIn) ++ (arms -> bindersArms) ++ (fb -> bindersFall) ;
+  CProj(i | e) |-> e -> bindersIn ;
+  COpen(xs | e | k) |-> xs ++ (e -> bindersIn) ++ (k -> bindersIn) ;
+  CPrim(op | args) |-> args -> bindersAll ;
+  CGuard(arms | fb) |-> (arms -> bindersGuards) ++ (fb -> bindersIn) ;
+  else |-> <>
+};
+bindersAll := _ -> (:)? -> { Up(h | t) |-> (h -> bindersIn) ++ (t -> bindersAll) ; Down |-> <> };
+bindersArms := _ -> (:)? -> { Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> ((b | body -> bindersIn) -> (:)) ++ (t -> bindersArms) } ; Down |-> <> };
+bindersGuards := _ -> (:)? -> { Up(a | t) |-> a -> { GArm(te | args | b | body) |-> (args -> bindersAll) ++ ((b | body -> bindersIn) -> (:)) ++ (t -> bindersGuards) } ; Down |-> <> };
+bindersFall := _ -> { Fall(x | b) |-> (x | b -> bindersIn) -> (:) ; Stop |-> <> };
+
+(* ---- 下から上へ書き換える ---- *)
+
+rec rewrite : (Core => Core) => Core => Core
+and rewriteAll : (Core => Core) => Core* => Core*
+and rewriteArms : (Core => Core) => Arm* => Arm*
+and rewriteGuards : (Core => Core) => GArm* => GArm*
+and rewriteFall : (Core => Core) => Fallback => Fallback;
+
+rewrite f := _ -> c |-> c -> {
+  CLet(x | v | k) |-> (x | v -> rewrite f | k -> rewrite f) -> Core.CLet -> f ;
+  CApp(g | a) |-> (g -> rewrite f | a -> rewrite f) -> Core.CApp -> f ;
+  CTuple(xs) |-> xs -> rewriteAll f -> Core.CTuple -> f ;
+  CList(xs) |-> xs -> rewriteAll f -> Core.CList -> f ;
+  CInject(s | t | e) |-> (s | t | e -> rewrite f) -> Core.CInject -> f ;
+  CSwitch(e | arms | fb) |-> (e -> rewrite f | arms -> rewriteArms f | fb -> rewriteFall f) -> Core.CSwitch -> f ;
+  CProj(i | e) |-> (i | e -> rewrite f) -> Core.CProj -> f ;
+  COpen(xs | e | k) |-> (xs | e -> rewrite f | k -> rewrite f) -> Core.COpen -> f ;
+  CLam(x | b) |-> (x | b -> rewrite f) -> Core.CLam -> f ;
+  CPrim(op | args) |-> (op | args -> rewriteAll f) -> Core.CPrim -> f ;
+  CGuard(arms | fb) |-> (arms -> rewriteGuards f | fb -> rewrite f) -> Core.CGuard -> f ;
+  else |-> c -> f
+};
+rewriteAll f := _ -> map (fn [ e |-> e -> rewrite f ]);
+rewriteArms f := _ -> map (fn [ a |-> a -> { Arm(s | t | b | body) |-> (s | t | b | body -> rewrite f) -> Arm.Arm } ]);
+rewriteGuards f := _ -> map (fn [ a |-> a -> { GArm(te | args | b | body) |-> (te | args -> rewriteAll f | b | body -> rewrite f) -> GArm.GArm } ]);
+rewriteFall f := _ -> { Stop |-> () -> Fallback.Stop ; Fall(x | body) |-> (x | body -> rewrite f) -> Fallback.Fall };
+
+(* ---- 作ってすぐ分解をやめる ---- *)
+
+(* 枝の本体が Inject なら、(和の番号 | タグ) *)
+keyOf? : Core => u'(Int | Int) +| d'Core;
+keyOf? := _ -> c |-> c -> { CInject(s | t | e) |-> (s | t) -> inU ; else |-> c -> inD };
+
+(* キーが全部ちがう(同じ枝を 2 度写さない) *)
+allKeys? : Core* => u'(Int | Int)* +| d'();
+rec allKeys? := _ -> (:)? -> {
+  Up(c | rest) |-> c -> keyOf? -> { Up(k) |-> rest -> allKeys? -> { Up(ks) |-> (k | ks) -> (:) -> inU ; Down |-> () -> inD } ; Down |-> () -> inD } ;
+  Down |-> <> -> inU
+};
+
+(* Inject の本体を、分岐の枝(なければ else)の本体に置き換える。置き換えられなければ Down *)
+armFor : Arm* => Fallback => Core => u'Core +| d'();
+armFor sarms sfb := _ -> c |-> c -> { CInject(s | t | e) |-> sarms -> find? (fn [ a |-> a -> { Arm(s2 | t2 | b | body) |-> { (s2 = s)? -> { (t2 = t)? -> (b | e | body) -> Core.CLet -> inU ; else -> a -> inD } ; else -> a -> inD } } ]) -> {
+    Up(r) |-> r -> inU ;
+    Down |-> sfb -> { Fall(fx | fbody) |-> (fx | c | fbody) -> Core.CLet -> inU ; Stop |-> () -> inD }
+  } ; else |-> () -> inD };
+
+fuseArms : Arm* => Fallback => GArm* => u'GArm* +| d'();
+rec fuseArms sarms sfb := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(te | args | b | body) |-> body -> armFor sarms sfb -> {
+    Up(body2) |-> rest -> fuseArms sarms sfb -> { Up(rest2) |-> ((te | args | b | body2) -> GArm.GArm | rest2) -> (:) -> inU ; Down |-> () -> inD } ;
+    Down |-> () -> inD } } ;
+  Down |-> <> -> inU
+};
+
+(* ガードの腕の本体が全部 Inject で、それで分岐する switch が続くとき、1 つのガードにする *)
+fuseGuardSwitch : Str => GArm* => Core => Arm* => Fallback => u'Core +| d'();
+fuseGuardSwitch x garms gfb sarms sfb :=
+  ((sarms -> refsArms) ++ (sfb -> refsFall)) -> used |-> x -> oneOf? used -> {
+    Up |-> () -> inD ;
+    Down |-> (gfb | garms -> map (fn [ a |-> a -> { GArm(te | args | b | body) |-> body } ])) -> (g | bodies) |->
+      (g | bodies) -> (:) -> allKeys? -> {
+        Down |-> () -> inD ;
+        Up(ks) |-> { ((ks -> dedupAll <> -> length) = (ks -> length))? -> ks -> inU ; else -> ks -> inD } -> {
+         Down |-> () -> inD ;
+         Up(ks2) |-> garms -> fuseArms sarms sfb -> {
+          Down |-> () -> inD ;
+          Up(garms2) |-> gfb -> armFor sarms sfb -> { Down |-> () -> inD ; Up(gfb2) |-> (garms2 | gfb2) -> Core.CGuard -> inU }
+         }
+        }
+      }
+  };
+
+(* ---- 使われない名前 ---- *)
+
+rec prune : Core => (Core | Str*)
+and pruneAll : Core* => (Core* | Str*)
+and pruneArms : Arm* => (Arm* | Str*)
+and pruneGuards : GArm* => (GArm* | Str*)
+and pruneFall : Fallback => (Fallback | Str*);
+
+(* 枝(や腕)が受けた値 b を、本体 body がすぐ束として開くだけなら、(%payload | 開く名前を %payload に直した本体) *)
+markPayload : Str => Core => Str* => (Str | Core);
+markPayload b body fvb := body -> {
+  COpen(xs | e | k) |-> e -> { CVar(y) |-> { (y = b)? -> { (countOf b fvb = 1)? -> b -> oneOf? xs -> { Up |-> (b | body) ; Down |-> ("%payload" | (xs | "%payload" -> Core.CVar | k) -> Core.COpen) } ; else -> (b | body) } ; else -> (b | body) } ; else |-> (b | body) } ;
+  else |-> (b | body)
+};
+
+(* 枝やガードの腕が受ける名前 b と、その本体 body(整理済み)と、本体の名前 fvb から、(受ける名前 | 本体 | 腕の外に出る名前) *)
+binder : Str => Core => Str* => (Str | Core | Str*);
+binder b body fvb := b -> oneOf? fvb -> {
+  Up |-> markPayload b body fvb -> (b2 | body2) |-> (b2 | body2 | fvb -> without b) ;
+  Down |-> ("_" | body | fvb)
+};
+
+prune := _ -> c |-> c -> {
+  CVar(x) |-> (c | <x>) ;
+  CLet(x | v | k) |-> v -> prune -> (v2 | fv) |-> k -> prune -> (k2 | fk) |-> x -> oneOf? fk -> {
+    Up |-> (((x | v2 | k2) -> Core.CLet) | fv ++ (fk -> without x)) ;
+    Down |-> v2 -> pureValue? -> { Up |-> (k2 | fk) ; Down |-> ((("_" | v2 | k2) -> Core.CLet) | fv ++ fk) }
+  } ;
+  CLam(x | b) |-> b -> prune -> (b2 | fb) |-> x -> oneOf? fb -> {
+    Up |-> (((x | b2) -> Core.CLam) | fb -> without x) ;
+    Down |-> ((("_" | b2) -> Core.CLam) | fb)
+  } ;
+  CApp(f | a) |-> f -> prune -> (f2 | ff) |-> a -> prune -> (a2 | fa) |-> (((f2 | a2) -> Core.CApp) | ff ++ fa) ;
+  CTuple(xs) |-> xs -> pruneAll -> (xs2 | fv) |-> ((xs2 -> Core.CTuple) | fv) ;
+  CList(xs) |-> xs -> pruneAll -> (xs2 | fv) |-> ((xs2 -> Core.CList) | fv) ;
+  CInject(s | t | e) |-> e -> prune -> (e2 | fv) |-> (((s | t | e2) -> Core.CInject) | fv) ;
+  CProj(i | e) |-> e -> prune -> (e2 | fv) |-> (((i | e2) -> Core.CProj) | fv) ;
+  CPrim(op | args) |-> args -> pruneAll -> (args2 | fv) |-> (((op | args2) -> Core.CPrim) | fv) ;
+  COpen(xs | e | k) |-> e -> prune -> (e2 | fe) |-> k -> prune -> (k2 | fk) |->
+    xs -> map (fn [ n |-> n -> oneOf? fk -> { Up |-> n ; Down |-> "_" } ]) -> xs2 |->
+    ((((xs2 | e2 | k2) -> Core.COpen) | fe ++ (xs -> fold_left fk (fn [ (n | acc) |-> acc -> without n ])))) ;
+  CSwitch(e | arms | fb) |-> e -> prune -> (e2 | fe) |-> arms -> pruneArms -> (arms2 | fa) |-> fb -> pruneFall -> (fb2 | ff) |->
+    (((e2 | arms2 | fb2) -> Core.CSwitch) | fe ++ fa ++ ff) ;
+  CGuard(arms | fb) |-> arms -> pruneGuards -> (arms2 | fa) |-> fb -> prune -> (fb2 | ff) |-> (((arms2 | fb2) -> Core.CGuard) | fa ++ ff) ;
+  else |-> (c | <>)
+};
+pruneAll := _ -> (:)? -> {
+  Up(h | t) |-> h -> prune -> (h2 | fh) |-> t -> pruneAll -> (t2 | ft) |-> ((h2 | t2) -> (:) | fh ++ ft) ;
+  Down |-> (<> | <>)
+};
+pruneArms := _ -> (:)? -> {
+  Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> body -> prune -> (body2 | fb) |-> binder b body2 fb -> (b2 | body3 | fo) |->
+    t -> pruneArms -> (t2 | ft) |-> (((s | tg | b2 | body3) -> Arm.Arm | t2) -> (:) | fo ++ ft) } ;
+  Down |-> (<> | <>)
+};
+pruneGuards := _ -> (:)? -> {
+  Up(a | t) |-> a -> { GArm(te | args | b | body) |-> args -> pruneAll -> (args2 | fa) |-> body -> prune -> (body2 | fb) |-> binder b body2 fb -> (b2 | body3 | fo) |->
+    t -> pruneGuards -> (t2 | ft) |-> (((te | args2 | b2 | body3) -> GArm.GArm | t2) -> (:) | fa ++ fo ++ ft) } ;
+  Down |-> (<> | <>)
+};
+pruneFall := _ -> {
+  Stop |-> (() -> Fallback.Stop | <>) ;
+  Fall(x | body) |-> body -> prune -> (body2 | fb) |-> x -> oneOf? fb -> {
+    Up |-> (((x | body2) -> Fallback.Fall) | fb -> without x) ;
+    Down |-> ((("_" | body2) -> Fallback.Fall) | fb)
+  }
+};
+
+(* let x = (let y = a in v2) in k の y が %… (コンパイラが作った、ほかに同じ名前のない名前)なら、
+   let y = a in let x = v2 in k にする(評価の順は同じ)。(y | a | v2) *)
+floated? : Core => u'(Str | Core | Core) +| d'Core;
+floated? := _ -> v |-> v -> { CLet(y | a | v2) |-> y -> dropPrefix? "%" -> { Up |-> (y | a | v2) -> inU ; Down |-> v -> inD } ; else |-> v -> inD };
+
+(* let x = z in open xs x k(x は k で使わない)を、open xs z k にする。(開く名前 | k) *)
+openAliased? : Str => Core => u'(Str* | Core) +| d'Core;
+openAliased? x k := k -> {
+  COpen(xs | e | k2) |-> e -> { CVar(y) |-> { (y = x)? -> x -> oneOf? (k2 -> refs) -> { Up |-> k -> inD ; Down |-> x -> oneOf? xs -> { Up |-> k -> inD ; Down |-> (xs | k2) -> inU } } ; else -> k -> inD } ; else |-> k -> inD } ;
+  else |-> k -> inD
+};
+
+(* 関数 fn p |-> (let x = p in k) の p が %… で k に出てこなければ、fn x |-> k にする。(x | k) *)
+paramNamed? : Str => Core => u'(Str | Core) +| d'Core;
+paramNamed? p b := p -> dropPrefix? "%" -> {
+  Up |-> b -> { CLet(x | v | k) |-> v -> { CVar(y) |-> { (y = p)? -> p -> oneOf? (k -> refs) -> { Up |-> b -> inD ; Down |-> (x | k) -> inU } ; else -> b -> inD } ; else |-> b -> inD } ; else |-> b -> inD } ;
+  Down |-> b -> inD
+};
+
+(* let x = v in h x の h が、変数(x でない)や定数なら、先に評価しても後に評価しても同じ *)
+headOk? : Str => Core => u'Core +| d'Core;
+headOk? x := _ -> h |-> h -> { CVar(y) |-> { (y = x)? -> h -> inD ; else -> h -> inU } ; CInt |-> h -> inU ; CStr |-> h -> inU ; CChar |-> h -> inU ; else |-> h -> inD };
+
+(* 名前 x が、名前の並び rs のどれかなら上 *)
+hit? : Str* => Str => u'Str +| d'Str;
+hit? rs := _ -> n |-> n -> oneOf? rs -> { Up |-> n -> inU ; Down |-> n -> inD };
+
+(* (名前 | 式) の並びを、let の連なりにして、最後に k *)
+letsOf : Core => (Str | Core)* => Core;
+rec letsOf k := _ -> (:)? -> {
+  Up(pr | rest) |-> pr -> (x | e) |-> (x | e | rest -> letsOf k) -> Core.CLet ;
+  Down |-> k
+};
+
+(* open xs (tuple es) k の es が、評価しても何も起きず、xs の名前を使わないなら、let の連なりにする *)
+openLiteral : Str* => Core* => Core => Core => Core;
+openLiteral xs es k c := { ((xs -> length) = (es -> length))? -> es -> allPure? -> {
+    Up |-> es -> refsAll -> rs |-> xs -> keep (hit? rs) -> (:)? -> { Up |-> c ; Down |-> xs -> zip es -> letsOf k } ;
+    Down |-> c } ; else -> c };
+
+(* let f = (fn p |-> b) in k で、f が k の中で 1 回だけ f a と呼ばれるなら、その呼び出しを let p = a in b にする。
+   b の自由な名前が、k の中の束縛に捕まらないときだけ(コンパイラが作った名前は、ほかと同じ名前がないので、まず捕まらない) *)
+rec simplify : Core => Core
+and inlineOnce : Str => Str => Core => Core => u'Core +| d'()
+and inlineAt : Str => Str => Core => Core => Core;
+
+simplify := _ -> c |-> c -> {
+  CApp(g | a) |-> g -> { CLam(x | b) |-> (x | a | b) -> Core.CLet -> simplify ; else |-> c } ;
+  CLet(x | v | k) |-> v -> floated? -> {
+    Up(y | a | v2) |-> (y | a | (x | v2 | k) -> Core.CLet -> simplify) -> Core.CLet ;
+    Down |-> v -> {
+      CGuard(garms | gfb) |-> k -> { CSwitch(e | sarms | sfb) |-> e -> { CVar(y) |-> { (y = x)? -> fuseGuardSwitch x garms gfb sarms sfb -> { Up(c2) |-> c2 -> rewrite simplify ; Down |-> c } ; else -> c } ; else |-> c } ; else |-> c } ;
+      CLam(p | b) |-> inlineOnce x p b k -> { Up(k2) |-> k2 ; Down |-> c } ;
+      else |-> openAliased? x k -> {
+        Up(xs | k2) |-> (xs | v | k2) -> Core.COpen -> simplify ;
+        Down |-> k -> { CApp(h | a) |-> a -> { CVar(y) |-> { (y = x)? -> h -> headOk? x -> { Up |-> (h | v) -> Core.CApp ; Down |-> c } ; else -> c } ; else |-> c } ; else |-> c }
+      }
+    }
+  } ;
+  COpen(xs | e | k) |-> e -> { CTuple(es) |-> openLiteral xs es k c ; else |-> c } ;
+  CLam(p | b) |-> paramNamed? p b -> { Up(x | k) |-> (x | k) -> Core.CLam -> simplify ; Down |-> c } ;
+  else |-> c
+};
+
+inlineOnce x p b k := k -> refs -> countOf x -> n |-> {
+  (n = 1)? -> b -> prune -> (b2 | fvb) |-> k -> bindersIn -> bs |-> fvb -> keep (hit? bs) -> (:)? -> {
+    Up |-> () -> inD ;
+    Down |-> k -> rewrite (inlineAt x p b) -> k2 |-> k2 -> refs -> countOf x -> m |-> { (m = 0)? -> k2 -> inU ; else -> () -> inD }
+  } ;
+  else -> () -> inD
+};
+
+inlineAt x p b := _ -> c |-> c -> {
+  CApp(g | a) |-> g -> { CVar(y) |-> { (y = x)? -> (p | a | b) -> Core.CLet -> simplify ; else -> c } ; else |-> c } ;
+  else |-> c
+};
+
+(* 全部 *)
+optimize : Core => Core;
+optimize := _ -> rewrite simplify -> prune -> (c | fv) |-> c;

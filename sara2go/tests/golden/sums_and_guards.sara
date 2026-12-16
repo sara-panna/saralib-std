@@ -1,0 +1,17 @@
+(* 和(構成子の定数、inj、網羅した switch)、Guard、閉包を含む小さなプログラム *)
+type 色 := Red +| Green +| Blue;
+
+warm : 色 => Str;
+warm := _ -> { Red |-> "暖" ; else |-> "寒" };
+
+pick : (Int | Int) => Int;
+pick := _ -> (a | b) |-> {
+  (a < b)? -> b - a ;
+  (b < a)? -> a - b ;
+  else -> 0
+};
+
+adder : Int => Int => Int;
+adder n := _ -> x |-> x + n;
+
+main := ( () -> 色.Red -> warm | () -> 色.Blue -> warm | (3 | 10) -> pick | 5 -> adder 3 );

@@ -10,6 +10,7 @@ saralib-std/
     lang/       std.lang: 言語を扱う型
   core/         Core という言語の定義と検証(Racket の syntax/ や compiler/ にあたる)。check.sara は型の検査の正本
   eval/         Core を実行するもの(core eval)の正本
+  sara2go/      sara を Go に変換するもの(sara2go)。Core から Go を書く gen.sara と、Go のランタイム、isara との差分テスト
 ```
 
 ## 二種類の矢印

@@ -1,0 +1,12 @@
+(* 出力: main = (500000 | 20000100000) *)
+(* 末尾でない再帰(50 万段)。Go のスタックは足りる。リストを作りながら深く入って、戻りながら足す *)
+count : Int => Int;
+rec count := _ -> n |-> { (n = 0)? -> 0 ; else -> ((n - 1) -> count) + 1 };
+
+build : Int => Int*;
+rec build := _ -> n |-> { (n = 0)? -> <> ; else -> (n | (n - 1) -> build) -> (:) };
+
+total : Int* => Int;
+rec total := _ -> (:)? -> { Up(h | t) |-> h + (t -> total) ; Down |-> 0 };
+
+main := ( 500_000 -> count | 200_000 -> build -> total );
