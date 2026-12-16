@@ -494,7 +494,10 @@ tryTySum := _ -> trySepBy "+|" tryTyLane ->? fn [ (ts | st) |-> (ts -> mkSum | s
 tryTyLane := _ -> st |-> st -> peek -> {
   NameTok(w) |-> w -> splitLane? -> {
     Up(lane | rest) |-> st -> advance -> st2 |->
-      { (rest = "")? -> st2 -> tryTyPost ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } ->? fn [ (x | st3) |-> ((lane | x) -> TypeExpr.TyLane | st3) ] ;
+      { (rest = "")? -> st2 -> tryTyPost ; else -> st2 -> tyStars ((rest | <>) -> TypeExpr.TyName) -> inU } ->? try (fn [ (x | st3) |-> st3 -> tyArgAhead? -> {
+        Up |-> st3 -> fail f"引数のある型に印を付けるときは、{lane}({rest} …) のように括弧で囲みます" ;
+        Down |-> ((lane | x) -> TypeExpr.TyLane | st3) -> inU
+      } ]) ;
     Down |-> st -> tryTyApp
   } ;
   else |-> st -> tryTyApp

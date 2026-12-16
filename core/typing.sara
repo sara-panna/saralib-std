@@ -1152,9 +1152,25 @@ rec tryTypeDefs d ds := _ -> env |-> ds -> (:)? -> {
 };
 
 (* プログラム全体を確かめる。ds は std(と preludeSrc)の宣言を前に並べたもの *)
-tryTypeCheck : (Decl Span)* => u'Note* +| d'TypeErr;
-tryTypeCheck := _ -> ds |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> sums |-> ds -> tryCtorsFrom als sums 1 ->? try (fn [ cs |-> ds -> trySigsFrom als sums ->? try (fn [ ss |-> ds -> bracketsFrom -> bs |-> (<> | ss | cs | <> | als | bs) -> TyEnv.TyEnv -> env0 |->
+tryTypeCheckAll : (Decl Span)* => u'Note* +| d'TypeErr;
+tryTypeCheckAll := _ -> ds |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> sums |-> ds -> tryCtorsFrom als sums 1 ->? try (fn [ cs |-> ds -> trySigsFrom als sums ->? try (fn [ ss |-> ds -> bracketsFrom -> bs |-> (<> | ss | cs | <> | als | bs) -> TyEnv.TyEnv -> env0 |->
   (<> | ss | cs | ds -> nicksFrom env0 | als | bs) -> TyEnv.TyEnv -> tryTypeDefs 1 ds ]) ]);
+
+(* type の宣言の引数は型変数なので、大文字 1 字(と数字 1 字)。St のように書くと、ほかの場所では型の名前に見える *)
+tryParamsOk : (Decl Span)* => u'() +| d'TypeErr;
+rec tryParamsOk := _ -> (:)? -> {
+  Up(d | rest) |-> d -> {
+    DType(n | ps | body) |-> ps -> drop tyVarName? -> (:)? -> {
+      Up(b | more) |-> f"type {n}: 引数 {b} は型変数なので、大文字 1 字か、大文字 1 字と数字 1 字で書きます(T や T1)" -> errAt 0 ;
+      Down |-> rest -> tryParamsOk
+    } ;
+    else |-> rest -> tryParamsOk
+  } ;
+  Down |-> () -> inU
+};
+
+tryTypeCheck : (Decl Span)* => u'Note* +| d'TypeErr;
+tryTypeCheck := _ -> ds |-> ds -> tryParamsOk ->? try (fn [ ok |-> ds -> tryTypeCheckAll ]);
 
 (* Core の演算と、cotta の prelude.sara にあるもの。sara で書けないので、シグネチャだけを置く *)
 preludeSrc : Str;
