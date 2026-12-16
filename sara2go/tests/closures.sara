@@ -1,0 +1,18 @@
+(* 出力: main = (8 | 11 | 26 | <8, 17, 107> | <関数> | (<関数> | 2)) *)
+(* 閉包(外の名前を持ち歩く関数)、カリー化、関数を束やリストに入れる。関数の表示は <関数> *)
+adder : Int => Int => Int;
+adder n := _ -> x |-> x + n;
+
+twice : (Int => Int) => Int => Int;
+twice f := _ -> x |-> x -> f -> f;
+
+compose : (Int => Int) => (Int => Int) => Int => Int;
+compose f g := _ -> x |-> x -> g -> f;
+
+adders : (Int => Int)*;
+adders := <adder 1, adder 10, adder 100>;
+
+applyAll : (Int => Int)* => Int => Int*;
+rec applyAll fs := _ -> x |-> fs -> (:)? -> { Up(h | t) |-> ((x -> h) | x -> applyAll t) -> (:) ; Down |-> <> };
+
+main := ( 5 -> adder 3 | 5 -> twice (adder 3) | 5 -> compose (adder 1) (adder 20) | 7 -> applyAll adders | adder 1 | (adder 1 | 2) );

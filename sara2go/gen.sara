@@ -1,0 +1,964 @@
+(* sara2go: Core から Go を書き出す。use sara2go.gen; で読む。
+   入力は Core の定義の組の並び(core/types.sara の Group の並び)と、構成子の表。出力は Go のソース(1 つの Str)。
+
+   書き出すのは、runtime.go の後ろに続けるぶんだけ(package と import は runtime.go が持つ)。
+   sara にはファイルの入出力がないので、runtime.go を足してひとつにするのは sara2go.sh がする。
+
+   読みやすい Go にするための方針(どれも意味は変えない):
+   - Core の名前は、できるだけそのまま Go の名前にする(英数字以外は書き換える。mangle を見る)。かぶるときだけ 2、3 …をつける。
+   - 部分式は、Go の式として入れ子のまま書く(Go は引数を左から評価するので、評価の順は Core の順のまま)。
+     一時変数 t1_2 は、あとに回せない式が間にはさまるときだけ。
+   - 変数や定数を let で別名にしても、宣言しない。使わない名前は宣言しない(sara2go.opt の prune が名前を _ にする)。
+   - Guard は if(腕が 1 つ)か、全部のテストを調べて 1 つに絞る switch(腕が 2 つ以上)。腕は並列で、2 つ成り立てば止まる。
+     結果を返す位置では、if の後ろの else を書かず、続きを下に書く。
+   - 束は、作らずにその場で開く(a, b := open2(x))。リストは、h, t, ok := unconsPair(xs)。
+
+   値は Go の any(Int は int64、Str は string、Char は Char、束は Tuple、リストは *cons、和の値は Inject、関数は Fun)。
+   結果の行き先 Dest は 2 つ: 関数の値として返す(ToRet。末尾の位置)か、変数に入れる(ToVar)。
+   ToRet の位置の呼び出しは return tailcall(f, a)(呼ばずに印を返す)で、末尾再帰が Go のスタックを積まない。 *)
+
+use core.types;
+use sara2go.opt;
+
+(* ---- 小さい部品 ---- *)
+
+unlines : Str* => Str;
+unlines := _ -> join "\n";
+
+hexDigit : Int => Str;
+hexDigit := _ -> d |-> { (d < 10)? -> 48 + d ; else -> 87 + d } -> fromCodePoint? -> { Up(c) |-> c -> toStr ; Down |-> "?" };
+
+(* 0 以上の数の 16 進(小文字)。acc はもう書いた下の桁 *)
+hexOf : Str* => Int => Str;
+rec hexOf acc := _ -> n |-> (n mod 16 -> hexDigit | acc) -> (:) -> acc2 |-> { (n < 16)? -> acc2 -> concat ; else -> n / 16 -> hexOf acc2 };
+
+(* 4 桁(0xFFFF まで) *)
+hex4 : Int => Str;
+hex4 := _ -> n |-> <(n / 4096) mod 16 -> hexDigit, (n / 256) mod 16 -> hexDigit, (n / 16) mod 16 -> hexDigit, n mod 16 -> hexDigit> -> concat;
+
+(* 区間 (下 | 上) のどれかに入れば上 *)
+inRanges? : (Int | Int)* => Int => u'Int +| d'Int;
+rec inRanges? rs := _ -> c |-> rs -> (:)? -> {
+  Up(r | rest) |-> r -> (lo | hi) |-> { (c < lo)? -> c -> inRanges? rest ; else -> { (c > hi)? -> c -> inRanges? rest ; else -> c -> inU } } ;
+  Down |-> c -> inD
+};
+
+isAlnum? : Int => u'Int +| d'Int;
+isAlnum? := _ -> inRanges? <(48 | 57), (65 | 90), (97 | 122)>;
+
+(* Go の識別子に使える、ひらがな、カタカナ、長音、漢字 *)
+kanaKanji : (Int | Int)*;
+kanaKanji := <(12353 | 12438), (12449 | 12538), (12540 | 12540), (19968 | 40959)>;
+
+keepable? : Int => u'Int +| d'Int;
+keepable? := _ -> c |-> c -> isAlnum? -> { Up |-> c -> inU ; Down |-> c -> inRanges? kanaKanji };
+
+(* Go の文字列の中で、そのまま書かない字: 制御文字、見えない向きの字など *)
+unsafeRanges : (Int | Int)*;
+unsafeRanges := <(0 | 31), (127 | 159), (173 | 173), (8203 | 8207), (8232 | 8238), (8288 | 8297), (65279 | 65279)>;
+
+goChar : Char => Str;
+goChar := _ -> ch |-> ch -> codePoint -> c |-> {
+  (c = 34)? -> "\\\"" ;
+  (c = 92)? -> "\\\\" ;
+  (c = 10)? -> "\\n" ;
+  (c = 13)? -> "\\r" ;
+  (c = 9)? -> "\\t" ;
+  else -> c -> inRanges? unsafeRanges -> { Up |-> <"\\u", c -> hex4> -> concat ; Down |-> ch -> toStr }
+};
+
+(* Go の文字列リテラル *)
+goQuote : Str => Str;
+goQuote := _ -> scalars -> map goChar -> parts |-> <"\"", parts -> concat, "\""> -> concat;
+
+intLit : Int => Str;
+intLit n := <"int64(", n -> showInt, ")"> -> concat;
+
+charLit : Int => Str;
+charLit k := <"Char(", k -> showInt, ")"> -> concat;
+
+(* ---- 名前 ---- *)
+
+(* Core の名前を Go の名前にする。英数字(と、かな・漢字)はそのまま。
+   ? は _q、' は _p、% は _c、そのほかの字は _x16進_。_ は、次が q p c x _ のときだけ __ にする。
+   逆にたどれるので、ちがう名前が同じにならない *)
+mangleOne : Char* => Char => Str;
+mangleOne rest := _ -> ch |-> ch -> codePoint -> c |-> {
+  (c = 95)? -> rest -> (:)? -> { Up(n | r) |-> n -> codePoint -> in <113, 112, 99, 120, 95>? -> { Up |-> "__" ; Down |-> "_" } ; Down |-> "_" } ;
+  (c = 63)? -> "_q" ;
+  (c = 39)? -> "_p" ;
+  (c = 37)? -> "_c" ;
+  else -> c -> keepable? -> { Up |-> ch -> toStr ; Down |-> <"_x", c -> hexOf <>, "_"> -> concat }
+};
+
+mangleChars : Char* => Str*;
+rec mangleChars := _ -> (:)? -> {
+  Up(c | rest) |-> (c -> mangleOne rest | rest -> mangleChars) -> (:) ;
+  Down |-> <>
+};
+
+mangle : Str => Str;
+mangle := _ -> scalars -> mangleChars -> concat;
+
+(* Go の予約語、定義済みの名前、runtime.go が定義する名前、生成した Go が使う名前 *)
+reservedNames : Str*;
+reservedNames := <"Char", "Fun", "Inject", "Tuple", "add", "any", "append", "apply", "asInject", "badTest", "bool", "break", "byte", "call", "cap", "case", "chan", "clear", "close", "codePointOf", "comparable", "complex", "complex128", "complex64", "concatList", "cons", "consOnto", "const", "continue", "copy", "ctorName", "curry2", "curry3", "curry4", "debug", "default", "defer", "delete", "depth", "div", "divmod", "else", "enter", "equal", "error", "fail", "fallthrough", "false", "float32", "float64", "fmt", "for", "func", "go", "got", "goto", "hits", "if", "imag", "import", "inj", "int", "int16", "int32", "int64", "int8", "interface", "ints", "iota", "leave", "len", "lenBytesOf", "lessThan", "listLen", "main", "mainValue", "make", "map", "math", "max", "maxDepth", "min", "mkList", "mod", "mul", "new", "nil", "ok", "open1", "open2", "open3", "open4", "openTuple", "os", "overflow", "package", "panic", "payload", "pending", "print", "println", "proj", "quote", "quoteChar", "range", "real", "recover", "return", "rtError", "run", "rune", "select", "show", "strconv", "string", "strings", "struct", "sub", "sw", "switch", "tail1", "tail2", "tail3", "tail4", "tailSig", "tailcall", "testEq", "testFromCodePoint", "testLt", "testSliceSpan", "testUncons", "testUnconsScalar", "toStrOf", "true", "type", "uint", "uint16", "uint32", "uint64", "uint8", "uintptr", "unconsPair", "unconsScalarPair", "unit", "utf8", "var", "which", "ctorNames", "defineAll", "hasMain">;
+
+(* t の後ろが、数字と _ だけで、数字で始まって数字で終わる名前(一時変数 t1_2 の形) *)
+rec pathLike : Int => Int* => Int;
+rec pathLike last := _ -> (:)? -> {
+  Up(h | r) |-> h -> inRanges? <(48 | 57)> -> { Up |-> r -> pathLike 1 ; Down |-> { (h = 95)? -> r -> pathLike 0 ; else -> 0 } } ;
+  Down |-> last
+};
+
+tempLike? : Str => u'Str +| d'Str;
+tempLike? := _ -> s |-> s -> scalars -> map codePoint -> (:)? -> {
+  Up(t | rest) |-> { (t = 116)? -> rest -> (:)? -> {
+      Up(d | r) |-> d -> inRanges? <(48 | 57)> -> {
+        Up |-> r -> pathLike 1 -> ends |-> { (ends = 1)? -> s -> inU ; else -> s -> inD } ;
+        Down |-> s -> inD
+      } ;
+      Down |-> s -> inD
+    } ; else -> s -> inD } ;
+  Down |-> s -> inD
+};
+
+(* 大域や局所の名前に使う Go の名前(予約語と、一時変数の形は避ける) *)
+goIdent : Str => Str;
+goIdent := _ -> n |-> n -> mangle -> m |-> m -> in reservedNames? -> {
+  Up |-> <m, "__"> -> concat ;
+  Down |-> m -> tempLike? -> { Up |-> <m, "_"> -> concat ; Down |-> m }
+};
+
+(* 局所の名前のもとになる形。%… はコンパイラが作った名前なので、v にする *)
+localBase : Str => Str;
+localBase := _ -> x |-> x -> dropPrefix? "%" -> { Up |-> "v" ; Down |-> x -> goIdent };
+
+(* taken と fixed にない名前を探す: base、base2、base3 … *)
+pickName : Str* => Str* => Str => Int => Str;
+rec pickName taken fixed base i := { (i = 1)? -> base ; else -> <base, i -> showInt> -> concat } -> cand |-> cand -> in taken? -> {
+  Up |-> pickName taken fixed base (i + 1) ;
+  Down |-> cand -> in fixed? -> { Up |-> pickName taken fixed base (i + 1) ; Down |-> cand }
+};
+
+(* ---- 結果の行き先 ---- *)
+
+type Dest := ToRet +| ToVar Str;
+
+destPrefix : Dest => Str;
+destPrefix := _ -> { ToRet |-> "return " ; ToVar(v) |-> <v, " = "> -> concat };
+
+(* 式 e の値を行き先へ *)
+emit : Dest => Str => Str*;
+emit d e := <<d -> destPrefix, e> -> concat>;
+
+(* 実行時エラーで止める文。ToRet では return fail(…) と書いて、Go に「ここで終わり」と読ませる *)
+failLine : Dest => Str => Str*;
+failLine d msg := d -> { ToRet |-> <<"return fail(", msg -> goQuote, ")"> -> concat> ; ToVar(v) |-> <<"fail(", msg -> goQuote, ")"> -> concat> };
+
+(* ---- 見える名前 ---- *)
+
+(* 大域: Core の名前 | (Go の名前 | 引数の数 | rec の組の番号)。引数の数は、直接呼べる関数なら 1 から 4、ふつうの値なら 0。組の番号は、rec の組でなければ 0 *)
+type GInfo := GInfo (Str | Int | Int);
+
+(* 大域、局所(Core の名前 | Go の式)の並び(新しいものが先)、使えない Go の名前、
+   末尾でない呼び出しで「あとで呼ぶ」印を返しうる関数の名前、末尾の呼び出しが自分だけの関数の名前、いま書いている関数(名前 | 引数の Go の名前。ループにするとき) *)
+type Cx := Cx ((Str | GInfo)* | (Str | Str)* | Str* | Str* | Str* | (Str | Str*)* | ((Int | Str)* | (Int | Int)*));
+
+cxGlobals : Cx => (Str | GInfo)*;
+cxGlobals := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> gs };
+
+cxLocals : Cx => (Str | Str)*;
+cxLocals := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> ls };
+
+cxFixed : Cx => Str*;
+cxFixed := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> fx };
+
+cxThunky : Cx => Str*;
+cxThunky := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> th };
+
+cxLeaf : Cx => Str*;
+cxLeaf := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> lf };
+
+cxSelf : Cx => (Str | Str*)*;
+cxSelf := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> sf };
+
+(* 使っている構成子の Go の定数の名前(和の番号 * 256 + タグ | 名前)と、和ごとの構成子の数(和の番号 | 数) *)
+cxCtors : Cx => ((Int | Str)* | (Int | Int)*);
+cxCtors := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> ct };
+
+(* 和の番号とタグの Go の式: 名前の定数があればそれ、なければ 和の番号*256 + タグ *)
+keyExpr : Cx => Int => Int => Str;
+keyExpr cx s t := cx -> cxCtors -> (names | sizes) |-> names -> lookup? (s * 256 + t) -> { Up(n) |-> n ; Down |-> <s -> showInt, "*256 + ", t -> showInt> -> concat };
+
+withSelf : (Str | Str*)* => Cx => Cx;
+withSelf sf2 := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> (gs | ls | fx | th | lf | sf2 | ct) -> Cx.Cx };
+
+(* (Core の名前 | Go の式) の、Go の式 *)
+goOf : (Str | Str) => Str;
+goOf := _ -> (n | g) |-> g;
+
+(* 大域の Go の名前 *)
+infoGo : (Str | GInfo) => Str;
+infoGo := _ -> (n | info) |-> info -> { GInfo(g | a | gid) |-> g };
+
+(* 局所の名前 x を、Go の式 e に結びつける *)
+bindAs : Str => Str => Cx => Cx;
+bindAs x e := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> (gs | ((x | e) | ls) -> (:) | fx | th | lf | sf | ct) -> Cx.Cx };
+
+(* 新しい局所の名前につける Go の名前。見えている局所の Go の名前と、使えない名前を避ける *)
+freshName : Cx => Str => Str;
+freshName cx x := x -> localBase -> base |->
+  pickName (cx -> cxLocals -> map goOf) (cx -> cxFixed) base 1;
+
+(* 新しい局所の名前を作って結びつける: (Go の名前 | 結びつけたあとの cx) *)
+bindNew : Str => Cx => (Str | Cx);
+bindNew x cx := freshName cx x -> g |-> (g | cx -> bindAs x g);
+
+(* 引数がいくつもある関数 g を、値として使う形(1 引数ずつ受ける) *)
+curryExpr : Int => Str => Str;
+curryExpr n g := { (n = 1)? -> <"Fun(", g, ")"> -> concat ; else -> <"curry", n -> showInt, "(", g, ")"> -> concat };
+
+(* Core の名前を Go の式にする。局所ならその式、大域の値ならその名前、大域の関数なら値の形、どちらでもなければ止まる式 *)
+varRef : Cx => Str => Str;
+varRef cx x := cx -> cxLocals -> lookup? x -> {
+  Up(g) |-> g ;
+  Down |-> cx -> cxGlobals -> lookup? x -> {
+    Up(info) |-> info -> { GInfo(g | n | gid) |-> { (n = 0)? -> g ; else -> curryExpr n g } } ;
+    Down |-> <"fail(", <"未定義の名前: ", x> -> concat -> goQuote, ")"> -> concat
+  }
+};
+
+(* x が大域の関数なら (Go の名前 | 引数の数 | 組の番号) *)
+directInfo : Cx => Str => u'(Str | Int | Int) +| d'();
+directInfo cx x := cx -> cxLocals -> lookup? x -> {
+  Up(g) |-> () -> inD ;
+  Down |-> cx -> cxGlobals -> lookup? x -> {
+    Up(info) |-> info -> { GInfo(g | n | gid) |-> { (n = 0)? -> () -> inD ; else -> (g | n | gid) -> inU } } ;
+    Down |-> () -> inD
+  }
+};
+
+(* ---- 演算とテスト ---- *)
+
+call1 : Str => Str => Str;
+call1 f a := <f, "(", a, ")"> -> concat;
+
+call2 : Str => Str => Str => Str;
+call2 f a b := <f, "(", a, ", ", b, ")"> -> concat;
+
+(* 引数の数が合わないとき(型の検査を通った Core では起きない)は、実行時に止まる式 *)
+badArgs : Str => Str;
+badArgs name := <"fail(", <"演算の引数が合いません: ", name> -> concat -> goQuote, ")"> -> concat;
+
+unary : Str => Str* => Str => Str;
+unary f args name := args -> only? -> { Up(a) |-> call1 f a ; Down |-> badArgs name };
+
+binary : Str => Str* => Str => Str;
+binary f args name := args -> pair? -> { Up(a | b) |-> call2 f a b ; Down |-> badArgs name };
+
+primCall : Prim => Str* => Str;
+primCall op args := op -> {
+  Add |-> binary "add" args "add" ;
+  Sub |-> binary "sub" args "sub" ;
+  Mul |-> binary "mul" args "mul" ;
+  Div |-> binary "div" args "div" ;
+  Mod |-> binary "mod" args "mod" ;
+  Cons |-> binary "consOnto" args "cons" ;
+  Concat |-> unary "concatList" args "concat" ;
+  CodePoint |-> unary "codePointOf" args "codePoint" ;
+  LenBytes |-> unary "lenBytesOf" args "lenBytes" ;
+  ToStr |-> unary "toStrOf" args "toStr"
+};
+
+(* テストの呼び出し。(腕が受け取るもの, 成り立つか) を返す Go の式 *)
+testCall : Test => Str* => Str;
+testCall t args := t -> {
+  Eq |-> binary "testEq" args "eq" ;
+  Lt |-> binary "testLt" args "lt" ;
+  Uncons |-> unary "testUncons" args "uncons" ;
+  UnconsScalar |-> unary "testUnconsScalar" args "unconsScalar" ;
+  SliceSpan |-> binary "testSliceSpan" args "sliceSpan" ;
+  FromCodePoint |-> unary "testFromCodePoint" args "fromCodePoint"
+};
+
+(* 腕が受ける名前がなくて、テストが Eq か Lt なら、真偽だけを返す式 *)
+boolTest? : Test => Str* => u'Str +| d'();
+boolTest? t args := t -> {
+  Eq |-> args -> pair? -> { Up(a | b) |-> call2 "equal" a b -> inU ; Down |-> () -> inD } ;
+  Lt |-> args -> pair? -> { Up(a | b) |-> call2 "lessThan" a b -> inU ; Down |-> () -> inD } ;
+  else |-> () -> inD
+};
+
+(* ---- 小さい補助 ---- *)
+
+(* 同じ (和の番号 | タグ) の枝は、最初の 1 つだけ(Go の switch は同じ case を許さない) *)
+dedupArms : (Int | Int)* => Arm* => Arm*;
+rec dedupArms seen := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | b | body) |-> (s | t) -> in seen? -> {
+    Up |-> rest -> dedupArms seen ;
+    Down |-> (a | rest -> dedupArms (((s | t) | seen) -> (:))) -> (:)
+  } } ;
+  Down |-> <>
+};
+
+(* 木の中の場所。p の i 番目の子。一時変数の名前に使う(t1_2 など) *)
+child : Int => Str => Str;
+child i := _ -> p |-> { (p = "")? -> i -> showInt ; else -> <p, "_", i -> showInt> -> concat };
+
+nm : Str => Str => Str;
+nm role p := <role, p> -> concat;
+
+(* 構造だけで決まる、小さな定数(空の束、中身が空の構成子) *)
+smallShape? : Core => u'Core +| d'Core;
+smallShape? := _ -> c |-> c -> {
+  CTuple(xs) |-> xs -> (:)? -> { Up |-> c -> inD ; Down |-> c -> inU } ;
+  CInject(s | t | e) |-> e -> { CTuple(xs) |-> xs -> (:)? -> { Up |-> c -> inD ; Down |-> c -> inU } ; else |-> c -> inD } ;
+  else |-> c -> inD
+};
+
+(* 文のかたちをした式(let、switch、束を開く、ガード)。変数や定数や小さな定数を別名にするだけの let は、文ではない *)
+stmtKind? : Core => u'Core +| d'Core;
+stmtKind? := _ -> c |-> c -> {
+  CLet(x | v | k) |-> v -> { CVar |-> c -> inD ; CInt |-> c -> inD ; CStr |-> c -> inD ; CChar |-> c -> inD ; else |-> v -> smallShape? -> { Up |-> c -> inD ; Down |-> c -> inU } } ;
+  CSwitch |-> c -> inU ; COpen |-> c -> inU ; CGuard |-> c -> inU ;
+  else |-> c -> inD
+};
+
+(* あとに回すと評価の順が変わる式(呼び出しや演算)かどうか。別名だけの let は、本体で決まる *)
+needsSpill? : Core => u'Core +| d'Core;
+rec needsSpill? := _ -> c |-> c -> {
+  CLet(x | v | k) |-> k -> stmtKind? -> { Up |-> c -> inD ; Down |-> k -> needsSpill? -> { Up |-> c -> inU ; Down |-> c -> inD } } ;
+  CApp |-> c -> inU ; CTuple |-> c -> inU ; CList |-> c -> inU ; CInject |-> c -> inU ; CProj |-> c -> inU ; CPrim |-> c -> inU ;
+  else |-> c -> inD
+};
+
+(* 小さな定数(空の束、中身が空の構成子)は、使うところにそのまま書く *)
+smallConst? : Cx => Core => u'Str +| d'Core;
+smallConst? cx := _ -> c |-> c -> {
+  CTuple(xs) |-> xs -> (:)? -> { Up |-> c -> inD ; Down |-> "Tuple{}" -> inU } ;
+  CInject(s | t | e) |-> e -> { CTuple(xs) |-> xs -> (:)? -> { Up |-> c -> inD ; Down |-> <"inj(", keyExpr cx s t, ", Tuple{})"> -> concat -> inU } ; else |-> c -> inD } ;
+  else |-> c -> inD
+};
+
+(* 変数と定数は、Go の式にして別名にできる *)
+atomExpr? : Cx => Core => u'Str +| d'Core;
+atomExpr? cx := _ -> c |-> c -> {
+  CVar(x) |-> varRef cx x -> inU ;
+  CInt(n) |-> intLit n -> inU ;
+  CStr(s) |-> goQuote s -> inU ;
+  CChar(k) |-> charLit k -> inU ;
+  else |-> c -> smallConst? cx
+};
+
+(* let と束を開く式は、値として使うとき、宣言が外に出ないように { } で囲む *)
+flattens? : Core => u'Core +| d'Core;
+flattens? := _ -> c |-> c -> { CLet |-> c -> inU ; COpen |-> c -> inU ; else |-> c -> inD };
+
+(* 名前が全部 _ か *)
+allBlank? : Str* => u'Str* +| d'Str*;
+allBlank? := _ -> xs |-> xs -> keep (fn [ n |-> { (n = "_")? -> n -> inD ; else -> n -> inU } ]) -> (:)? -> { Up |-> xs -> inD ; Down |-> xs -> inU };
+
+(* 受ける名前 b が %payload で、本体が、それをすぐ開く形なら (開く名前 | 開いた後の本体) *)
+openOf? : Str => Core => u'(Str* | Core) +| d'Core;
+openOf? b body := body -> {
+  COpen(xs | e | k) |-> e -> { CVar(y) |-> { (b = "%payload")? -> { (y = "%payload")? -> (xs | k) -> inU ; else -> body -> inD } ; else -> body -> inD } ; else |-> body -> inD } ;
+  else |-> body -> inD
+};
+
+(* 束を開く名前に Go の名前をつけて、見える名前に足す。_ は、つけない *)
+bindOpenNames : Cx => Str* => (Str* | Cx);
+rec bindOpenNames cx := _ -> (:)? -> {
+  Up(x | rest) |-> { (x = "_")? -> rest -> bindOpenNames cx -> (gs | cx2) |-> (("_" | gs) -> (:) | cx2) ;
+                     else -> cx -> bindNew x -> (g | cx1) |-> rest -> bindOpenNames cx1 -> (gs | cx2) |-> ((g | gs) -> (:) | cx2) } ;
+  Down |-> (<> | cx)
+};
+
+(* := か =(新しい名前が 1 つもないときは = )*)
+assignOp : Str* => Str;
+assignOp := _ -> gs |-> gs -> allBlank? -> { Up |-> "=" ; Down |-> ":=" };
+
+(* 束 u の i 番目の成分を、名前 g で受ける文(g が _ なら、空の文字列) *)
+pickLine : Str => (Int | Str) => Str;
+pickLine u := _ -> (i | g) |-> { (g = "_")? -> "" ; else -> <g, " := ", u, "[", (i - 1) -> showInt, "]"> -> concat };
+
+nonEmpty? : Str => u'Str +| d'Str;
+nonEmpty? := _ -> l |-> { (l = "")? -> l -> inD ; else -> l -> inU };
+
+(* 束 e を、Go の名前 gs に開く文。u は、名前が 5 つ以上のときの一時変数 *)
+declOpen : Str => Str* => Str => Str*;
+declOpen u gs e := gs -> length -> n |-> {
+  (n = 0)? -> <<"_ = openTuple(", e, ", 0)"> -> concat> ;
+  else -> { (n < 5)? -> <<gs -> join ", ", " ", gs -> assignOp, " open", n -> showInt, "(", e, ")"> -> concat> ;
+  else -> <<u, " := openTuple(", e, ", ", n -> showInt, ")"> -> concat, <"_ = ", u> -> concat> ++ (gs -> numbered -> map (pickLine u) -> keep nonEmpty?) }
+};
+
+(* ---- 解析: 関数の形と、呼び出し ---- *)
+
+(* f a1 a2 … の、f と、引数の並び *)
+spine : Core => (Core | Core*);
+rec spine := _ -> c |-> c -> { CApp(f | a) |-> f -> spine -> (h | args) |-> (h | args ++ <a>) ; else |-> (c | <>) };
+
+(* 先頭の関数の引数を、max 個まで外す: (引数の名前 | 本体) *)
+peel : Int => Core => (Str* | Core);
+rec peel max := _ -> c |-> { (max = 0)? -> (<> | c) ; else -> c -> { CLam(x | b) |-> b -> peel (max - 1) -> (xs | body) |-> ((x | xs) -> (:) | body) ; else |-> (<> | c) } };
+
+(* 式の中の関数(CLam)の数 *)
+rec lamsIn : Core => Int
+and lamsAll : Core* => Int
+and lamsArms : Arm* => Int
+and lamsGuards : GArm* => Int
+and lamsFall : Fallback => Int;
+
+lamsIn := _ -> {
+  CLam(x | b) |-> (b -> lamsIn) + 1 ;
+  CLet(x | v | k) |-> (v -> lamsIn) + (k -> lamsIn) ;
+  CApp(f | a) |-> (f -> lamsIn) + (a -> lamsIn) ;
+  CTuple(xs) |-> xs -> lamsAll ;
+  CList(xs) |-> xs -> lamsAll ;
+  CInject(s | t | e) |-> e -> lamsIn ;
+  CSwitch(e | arms | fb) |-> (e -> lamsIn) + (arms -> lamsArms) + (fb -> lamsFall) ;
+  CProj(i | e) |-> e -> lamsIn ;
+  COpen(xs | e | k) |-> (e -> lamsIn) + (k -> lamsIn) ;
+  CPrim(op | args) |-> args -> lamsAll ;
+  CGuard(arms | fb) |-> (arms -> lamsGuards) + (fb -> lamsIn) ;
+  else |-> 0
+};
+lamsAll := _ -> (:)? -> { Up(h | t) |-> (h -> lamsIn) + (t -> lamsAll) ; Down |-> 0 };
+lamsArms := _ -> (:)? -> { Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> (body -> lamsIn) + (t -> lamsArms) } ; Down |-> 0 };
+lamsGuards := _ -> (:)? -> { Up(a | t) |-> a -> { GArm(te | args | b | body) |-> (args -> lamsAll) + (body -> lamsIn) + (t -> lamsGuards) } ; Down |-> 0 };
+lamsFall := _ -> { Fall(x | b) |-> b -> lamsIn ; Stop |-> 0 };
+
+(* 呼び出し 1 つ: (末尾か(1 か 0)| 呼ぶ大域の名前(局所や、名前でなければ "")| 引数の数)。
+   関数の中の関数(CLam)の本体は、見ない(そこの呼び出しは、この関数の呼び出しではない) *)
+type Evt := Evt (Int | Str | Int);
+
+rec evts : Str* => Int => Core => Evt*
+and evtsAll : Str* => Core* => Evt*
+and evtsArms : Str* => Int => Arm* => Evt*
+and evtsGuards : Str* => Int => GArm* => Evt*
+and evtsFall : Str* => Int => Fallback => Evt*;
+
+evts bound tl := _ -> c |-> c -> {
+  CApp(f | a) |-> c -> spine -> (h | args) |-> h -> { CVar(x) |-> x -> in bound? -> { Up |-> "" ; Down |-> x } ; else |-> "" } -> name |->
+    <(tl | name | args -> length) -> Evt.Evt> ++ (args -> evtsAll bound) ++ (h -> { CVar |-> <> ; else |-> h -> evts bound 0 }) ;
+  CLet(x | v | k) |-> (v -> evts bound 0) ++ (k -> evts ((x | bound) -> (:)) tl) ;
+  CTuple(xs) |-> xs -> evtsAll bound ;
+  CList(xs) |-> xs -> evtsAll bound ;
+  CPrim(op | args) |-> args -> evtsAll bound ;
+  CInject(s | t | e) |-> e -> evts bound 0 ;
+  CProj(i | e) |-> e -> evts bound 0 ;
+  CSwitch(e | arms | fb) |-> (e -> evts bound 0) ++ (arms -> evtsArms bound tl) ++ (fb -> evtsFall bound tl) ;
+  COpen(xs | e | k) |-> (e -> evts bound 0) ++ (k -> evts (xs ++ bound) tl) ;
+  CGuard(arms | fb) |-> (arms -> evtsGuards bound tl) ++ (fb -> evts bound tl) ;
+  else |-> <>
+};
+evtsAll bound := _ -> map (fn [ e |-> e -> evts bound 0 ]) -> joinAll;
+evtsArms bound tl := _ -> map (fn [ a |-> a -> { Arm(s | t | b | body) |-> body -> evts ((b | bound) -> (:)) tl } ]) -> joinAll;
+evtsGuards bound tl := _ -> map (fn [ a |-> a -> { GArm(te | args | b | body) |-> (args -> evtsAll bound) ++ (body -> evts ((b | bound) -> (:)) tl) } ]) -> joinAll;
+evtsFall bound tl := _ -> { Fall(x | b) |-> b -> evts ((x | bound) -> (:)) tl ; Stop |-> <> };
+
+(* 式の中で使っている構成子(和の番号 | タグ) *)
+rec keysIn : Core => (Int | Int)*
+and keysAll : Core* => (Int | Int)*
+and keysArms : Arm* => (Int | Int)*
+and keysGuards : GArm* => (Int | Int)*
+and keysFall : Fallback => (Int | Int)*;
+
+keysIn := _ -> {
+  CInject(s | t | e) |-> ((s | t) | e -> keysIn) -> (:) ;
+  CLet(x | v | k) |-> (v -> keysIn) ++ (k -> keysIn) ;
+  CApp(f | a) |-> (f -> keysIn) ++ (a -> keysIn) ;
+  CTuple(xs) |-> xs -> keysAll ;
+  CList(xs) |-> xs -> keysAll ;
+  CSwitch(e | arms | fb) |-> (e -> keysIn) ++ (arms -> keysArms) ++ (fb -> keysFall) ;
+  CProj(i | e) |-> e -> keysIn ;
+  COpen(xs | e | k) |-> (e -> keysIn) ++ (k -> keysIn) ;
+  CLam(x | b) |-> b -> keysIn ;
+  CPrim(op | args) |-> args -> keysAll ;
+  CGuard(arms | fb) |-> (arms -> keysGuards) ++ (fb -> keysIn) ;
+  else |-> <>
+};
+keysAll := _ -> (:)? -> { Up(h | t) |-> (h -> keysIn) ++ (t -> keysAll) ; Down |-> <> };
+keysArms := _ -> (:)? -> { Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> (((s | tg) | body -> keysIn) -> (:)) ++ (t -> keysArms) } ; Down |-> <> };
+keysGuards := _ -> (:)? -> { Up(a | t) |-> a -> { GArm(te | args | b | body) |-> (args -> keysAll) ++ (body -> keysIn) ++ (t -> keysGuards) } ; Down |-> <> };
+keysFall := _ -> { Fall(x | b) |-> b -> keysIn ; Stop |-> <> };
+
+(* 枝が、その和の構成子を全部そろえていれば 1(型の検査を通った Core では、ほかの値は来ない) *)
+exhaustive? : Cx => Arm* => Int;
+exhaustive? cx := _ -> arms |-> arms -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | b | body) |-> cx -> cxCtors -> (names | sizes) |-> sizes -> lookup? s -> { Up(n) |-> { ((arms -> length) = n)? -> 1 ; else -> 0 } ; Down |-> 0 } } ;
+  Down |-> 0
+};
+
+(* ループの次の回へ: 引数が変わらないものは代入しない *)
+differs? : (Str | Str) => u'(Str | Str) +| d'(Str | Str);
+differs? := _ -> pr |-> pr -> (p | e) |-> { (p = e)? -> pr -> inD ; else -> pr -> inU };
+
+pairLeft : (Str | Str) => Str;
+pairLeft := _ -> (p | e) |-> p;
+
+pairRight : (Str | Str) => Str;
+pairRight := _ -> (p | e) |-> e;
+
+selfAssign : Str* => Str* => Str*;
+selfAssign ps es := ps -> zip es -> keep differs? -> changed |-> changed -> (:)? -> {
+  Up |-> <<changed -> map pairLeft -> join ", ", " = ", changed -> map pairRight -> join ", "> -> concat, "continue"> ;
+  Down |-> <"continue">
+};
+
+(* ---- Core から Go の文へ ---- *)
+
+rec genTo : Cx => Str => Dest => Core => Str*
+and genExpr : Cx => Str => Core => (Str* | Str)
+and genAtom : Cx => Str => Core => (Str* | Str)
+and genAtoms : Cx => Str => Int => Core* => (Str* | Str*)
+and genValueTo : Cx => Str => Dest => Core => Str*
+and genLam : Cx => Str => Str => Core => Str
+and genDirect : Cx => Str => Core => u'(Str* | Str) +| d'()
+and genTailApp : Cx => Str => Core => u'Str* +| d'()
+and genApp : Cx => Str => Dest => Core => Core => Str*
+and genLet : Cx => Str => Dest => Str => Core => Core => Str*
+and genOpen : Cx => Str => Dest => Str* => Core => Core => Str*
+and genSwitch : Cx => Str => Dest => Core => Arm* => Fallback => Str*
+and bindPayload : Cx => Str => Dest => Str => Core => Str => Str*
+and genCases : Cx => Str => Dest => Int => Int => Arm* => Str*
+and genFallback : Cx => Str => Str => Dest => Int => Fallback => Str*
+and genArmArgs : Cx => Str => Int => GArm* => (Str* | (Str*)*)
+and genGuard : Cx => Str => Dest => GArm* => Core => Str*
+and genGuardOne : Cx => Str => Dest => GArm => Str* => Core => Str*
+and guardHead : Cx => Test => Str* => Str => Core => (Str | Cx | Core)
+and genGuardMany : Cx => Str => Dest => Int => GArm* => (Str*)* => Core => Str*
+and testLines : Cx => Str => Int => Int => GArm* => (Str*)* => Str*
+and guardCases : Cx => Str => Dest => Int => Int => GArm* => Str*;
+
+genTo cx p d := _ -> c |-> c -> {
+  CLet(x | v | k) |-> genLet cx p d x v k ;
+  CSwitch(e | arms | fb) |-> genSwitch cx p d e arms fb ;
+  COpen(xs | e | k) |-> genOpen cx p d xs e k ;
+  CGuard(arms | fb) |-> fb -> genGuard cx p d arms ;
+  CApp(f | a) |-> genApp cx p d f a ;
+  else |-> c -> genExpr cx p -> (pre | e) |-> pre ++ (emit d e)
+};
+
+(* 式のかたちをしたもの(文のかたちをしたものは、ここへ来ない)。(前に置く文 | Go の式) *)
+genExpr cx p c := c -> {
+  CVar(x) |-> (<> | varRef cx x) ;
+  CInt(n) |-> (<> | intLit n) ;
+  CStr(s) |-> (<> | goQuote s) ;
+  CChar(k) |-> (<> | charLit k) ;
+  CLam(x | b) |-> (<> | genLam cx p x b) ;
+  CLet(x | v | k) |-> v -> atomExpr? cx -> { Up(e) |-> k -> genAtom (cx -> bindAs x e) (p -> child 2) ; Down |-> (<> | "nil") } ;
+  CApp(f | a) |-> genDirect cx p c -> { Up(r) |-> r ; Down |-> <f, a> -> genAtoms cx p 1 -> (pre | es) |-> es -> pair? -> { Up(ef | ea) |-> (pre | call2 "apply" ef ea) ; Down |-> (pre | "nil") } } ;
+  CTuple(xs) |-> xs -> genAtoms cx p 1 -> (pre | es) |-> (pre | <"Tuple{", es -> join ", ", "}"> -> concat) ;
+  CList(xs) |-> xs -> genAtoms cx p 1 -> (pre | es) |-> (pre | <"mkList(", es -> join ", ", ")"> -> concat) ;
+  CInject(s | t | e) |-> <e> -> genAtoms cx p 1 -> (pre | es) |-> es -> only? -> { Up(ee) |-> (pre | <"inj(", keyExpr cx s t, ", ", ee, ")"> -> concat) ; Down |-> (pre | "nil") } ;
+  CProj(i | e) |-> <e> -> genAtoms cx p 1 -> (pre | es) |-> es -> only? -> { Up(ee) |-> (pre | <"proj(", ee, ", ", i -> showInt, ")"> -> concat) ; Down |-> (pre | "nil") } ;
+  CPrim(op | args) |-> args -> genAtoms cx p 1 -> (pre | es) |-> (pre | primCall op es) ;
+  else |-> (<> | "nil")
+};
+
+(* 式でも文でも、1 つの Go の式にする。文のかたちをしたものは、一時変数に入れる *)
+genAtom cx p c := c -> stmtKind? -> {
+  Up |-> nm "t" p -> t |-> (<<"var ", t, " any"> -> concat> ++ (c -> genValueTo cx p (t -> Dest.ToVar)) | t) ;
+  Down |-> c -> genExpr cx p
+};
+
+(* 左から順に、全部を式にする。i 番目の子は、場所 p の i 番目。
+   あとの式が前に文を置くとき、前の式(呼び出しなど)は、先に一時変数に入れて、評価の順を守る *)
+genAtoms cx p i := _ -> (:)? -> {
+  Up(c | rest) |-> c -> genAtom cx (p -> child i) -> (pc | ec) |-> rest -> genAtoms cx p (i + 1) -> (pr | er) |-> pr -> (:)? -> {
+    Up |-> c -> stmtKind? -> {
+      Up |-> (pc ++ pr | (ec | er) -> (:)) ;
+      Down |-> c -> needsSpill? -> {
+        Up |-> nm "t" (p -> child i) -> t |-> (pc ++ <<t, " := ", ec> -> concat> ++ pr | (t | er) -> (:)) ;
+        Down |-> (pc ++ pr | (ec | er) -> (:))
+      }
+    } ;
+    Down |-> (pc | (ec | er) -> (:))
+  } ;
+  Down |-> (<> | <>)
+};
+
+(* 値として使う文のかたちをしたものを、dest へ。let と束を開くものは、宣言が外に出ないように { } で囲む *)
+genValueTo cx p d c := c -> flattens? -> {
+  Up |-> <"{"> ++ (c -> genTo cx p d) ++ <"}"> ;
+  Down |-> c -> genTo cx p d
+};
+
+(* 関数の式。本体は、関数の値として返す位置(末尾) *)
+genLam cx p x b := { (x = "_")? -> ("_" | cx) ; else -> cx -> bindNew x } -> (g | cx2) |->
+  <"Fun(func(", g, " any) any {\n", b -> genTo (cx2 -> withSelf <>) (p -> child 1) (() -> Dest.ToRet) -> unlines, "\n})"> -> concat;
+
+(* 大域の関数 g を、引数の数ちょうどで呼ぶ式。「あとで呼ぶ」印を返しうる関数は、run で包む *)
+callExpr : Cx => Str => Str => Str* => Str;
+callExpr cx x g es := <g, "(", es -> join ", ", ")"> -> concat -> call |-> x -> in (cx -> cxThunky)? -> { Up |-> <"run(", call, ")"> -> concat ; Down |-> call };
+
+(* 末尾でない位置の直接呼び。(前に置く文 | 式)。引数の数がちょうどでなければ Down *)
+genDirect cx p c := c -> spine -> (h | args) |-> h -> {
+  CVar(x) |-> directInfo cx x -> {
+    Up(g | n | gid) |-> args -> length -> k |-> { (k = n)? -> args -> genAtoms cx p 1 -> (pre | es) |-> ((pre | callExpr cx x g es) -> inU) ; else -> () -> inD } ;
+    Down |-> () -> inD
+  } ;
+  else |-> () -> inD
+};
+
+(* 末尾の位置の直接呼び。自分ならループの次の回へ、末尾が自分だけの関数なら、ふつうに呼ぶ。それ以外は、あとで呼ぶ印を返す *)
+genTailApp cx p c := c -> spine -> (h | args) |-> h -> {
+  CVar(x) |-> directInfo cx x -> {
+    Up(g | n | gid) |-> args -> length -> k |-> { (k = n)? -> args -> genAtoms cx p 1 -> (pre | es) |-> pre ++ (cx -> cxSelf -> lookup? x -> {
+        Up(params) |-> selfAssign params es ;
+        Down |-> x -> in (cx -> cxLeaf)? -> {
+          Up |-> <<"return ", g, "(", es -> join ", ", ")"> -> concat> ;
+          Down |-> <<"return tail", n -> showInt, "(", g, ", ", es -> join ", ", ")"> -> concat>
+        }
+      }) -> inU ; else -> () -> inD } ;
+    Down |-> () -> inD
+  } ;
+  else |-> () -> inD
+};
+
+genApp cx p d f a := d -> {
+  ToRet |-> (f | a) -> Core.CApp -> c |-> genTailApp cx p c -> {
+    Up(ls) |-> ls ;
+    Down |-> <f, a> -> genAtoms cx p 1 -> (pre | es) |-> es -> pair? -> { Up(ef | ea) |-> pre ++ (emit d (call2 "tailcall" ef ea)) ; Down |-> pre }
+  } ;
+  ToVar(v) |-> (f | a) -> Core.CApp -> genExpr cx p -> (pre | e) |-> pre ++ (emit d e)
+};
+
+(* let x = v in k。使わない名前(_)は、値を捨てる。変数や定数は、別名にするだけで宣言しない *)
+genLet cx p d x v k := {
+  (x = "_")? -> (v -> pureValue? -> { Up |-> <> ; Down |-> v -> genValueTo cx (p -> child 1) ("_" -> Dest.ToVar) }) ++ (k -> genTo cx (p -> child 2) d) ;
+  else -> v -> atomExpr? cx -> {
+    Up(e) |-> k -> genTo (cx -> bindAs x e) (p -> child 2) d ;
+    Down |-> freshName cx x -> g |-> cx -> bindAs "" g -> cx1 |-> v -> stmtKind? -> {
+      Up |-> <<"var ", g, " any"> -> concat> ++ (v -> genValueTo cx1 (p -> child 1) (g -> Dest.ToVar)) ++ (k -> genTo (cx -> bindAs x g) (p -> child 2) d) ;
+      Down |-> v -> genExpr cx1 (p -> child 1) -> (pre | e) |-> pre ++ <<g, " := ", e> -> concat> ++ (k -> genTo (cx -> bindAs x g) (p -> child 2) d)
+    }
+  }
+};
+
+genOpen cx p d xs e k := e -> genAtom cx (p -> child 1) -> (pe | ee) |-> xs -> bindOpenNames cx -> (gs | cx2) |->
+  pe ++ (declOpen (nm "u" p) gs ee) ++ (k -> genTo cx2 (p -> child 2) d);
+
+(* ---- 和の枝 ---- *)
+
+genSwitch cx p d e arms fb := e -> genAtom cx (p -> child 1) -> (pe | ee) |-> arms -> dedupArms <> -> armsU |->
+  fb -> { Stop |-> armsU -> exhaustive? cx ; Fall |-> 0 } -> allCovered |->
+  pe ++ <"switch sw := asInject(", ee, "); sw.Sum*256 + sw.Tag {"> -> concat -> hd |-> <hd>
+    ++ (armsU -> genCases cx p d allCovered 1)
+    ++ { (allCovered = 1)? -> <> ; else -> fb -> genFallback cx p ee d ((armsU -> length) + 2) }
+    ++ <"}">;
+
+(* 枝や腕が受けた値 payload(Go の式)を、b で受けて、本体 body を書く。
+   b が _ なら受けない。b が %payload で、本体がすぐ開くだけなら、束を作らずに開く。bp は本体の場所 *)
+bindPayload cx bp d b body payload := {
+  (b = "_")? -> body -> genTo cx bp d ;
+  else -> openOf? b body -> {
+    Up(xs | k) |-> xs -> bindOpenNames cx -> (gs | cx2) |-> (declOpen (nm "u" bp) gs payload) ++ (k -> genTo cx2 bp d) ;
+    Down |-> bindNew b cx -> (g | cx2) |-> <<g, " := ", payload> -> concat> ++ (body -> genTo cx2 bp d)
+  }
+};
+
+(* 枝 i の本体は、p の (i + 1) 番目の子。lastDefault が 1 なら、最後の枝を default にする *)
+genCases cx p d lastDefault i := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | b | body) |->
+    <{ (lastDefault = 1)? -> rest -> (:)? -> { Up |-> <"case ", keyExpr cx s t, ":"> -> concat ; Down |-> "default:" } ; else -> <"case ", keyExpr cx s t, ":"> -> concat }>
+      ++ (bindPayload cx (p -> child (i + 1)) d b body "sw.P") ++ (rest -> genCases cx p d lastDefault (i + 1)) } ;
+  Down |-> <>
+};
+
+(* 合う枝がないとき。else があれば、流れてきた値そのものを受ける *)
+genFallback cx p ee d i := _ -> {
+  Fall(x | body) |-> <"default:"> ++ (body -> genTo (cx -> bindAs x ee) (p -> child i) d) ;
+  Stop |-> <"default:"> ++ (failLine d "合う枝がありません")
+};
+
+(* ---- Guard ---- *)
+
+(* 全部の腕の引数を、腕の順に、左から式にする。腕 j の引数は、場所 p の j 番目の子の中 *)
+genArmArgs cx p j := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(t | args | x | body) |-> args -> genAtoms cx (p -> child j) 1 -> (pa | ea) |->
+    rest -> genArmArgs cx p (j + 1) -> (pr | er) |-> (pa ++ pr | (ea | er) -> (:)) } ;
+  Down |-> (<> | <>)
+};
+
+(* 腕が n 個あるとき、腕 j の本体は p の (n + j) 番目の子、else は (2n + 1) 番目の子 *)
+genGuard cx p d arms := _ -> fb |-> arms -> length -> n |-> arms -> genArmArgs cx p 1 -> (pre | argss) |-> {
+  (n = 0)? -> fb -> genTo cx (p -> child 1) d ;
+  (n = 1)? -> arms -> zip argss -> only? -> { Up(a | args) |-> pre ++ (genGuardOne cx p d a args fb) ; Down |-> <> } ;
+  else -> pre ++ (genGuardMany cx p d n arms argss fb)
+};
+
+(* if の頭(if と { の間)と、本体で見える名前と、本体。
+   %payload を開く本体で、テストがリストや文字列の分解なら、h, t, ok := unconsPair(xs) の形で受ける *)
+guardHead cx t args b body := {
+  (b = "_")? -> boolTest? t args -> { Up(e) |-> (e | cx | body) ; Down |-> (<"_, ok := ", testCall t args, "; ok"> -> concat | cx | body) } ;
+  else -> openOf? b body -> {
+    Up(xs | k) |-> xs -> length -> n |-> { (n = 2)? -> t -> { Uncons |-> "unconsPair" -> inU ; UnconsScalar |-> "unconsScalarPair" -> inU ; else |-> () -> inD } ; else -> () -> inD } -> {
+      Up(fn) |-> xs -> bindOpenNames cx -> (gs | cx2) |-> args -> only? -> { Up(a) |-> (<gs -> join ", ", ", ok := ", fn, "(", a, "); ok"> -> concat | cx2 | k) ; Down |-> (badArgs "uncons" | cx | body) } ;
+      Down |-> bindNew b cx -> (g | cx2) |-> (<g, ", ok := ", testCall t args, "; ok"> -> concat | cx2 | body)
+    } ;
+    Down |-> bindNew b cx -> (g | cx2) |-> (<g, ", ok := ", testCall t args, "; ok"> -> concat | cx2 | body)
+  }
+};
+
+(* 腕が 1 つ: if テスト { 本体 }。結果を返す位置では、else を書かず、続きを下に書く *)
+genGuardOne cx p d a args := _ -> fb |-> a -> { GArm(t | targs | b | body) |->
+  guardHead cx t args b body -> (h | cx2 | body2) |-> d -> {
+    ToRet |-> <<"if ", h, " {"> -> concat> ++ (body2 -> genTo cx2 (p -> child 2) d) ++ <"}"> ++ (fb -> genTo cx (p -> child 3) d) ;
+    ToVar(v) |-> <<"if ", h, " {"> -> concat> ++ (body2 -> genTo cx2 (p -> child 2) d) ++ <"} else {"> ++ (fb -> genTo cx (p -> child 3) d) ++ <"}">
+  } };
+
+(* 腕が 2 つ以上: 全部のテストを調べて、成り立ったものを数える。2 つ以上なら止まり、1 つならその腕へ。
+   数える変数は { } の中に閉じ込める *)
+genGuardMany cx p d n arms argss := _ -> fb |->
+  arms -> keep (fn [ a |-> a -> { GArm(t | targs | b | body) |-> { (b = "_")? -> a -> inD ; else -> a -> inU } } ]) -> length -> usePayload |->
+  <"{", "hits := 0", "var which int"> ++ { (usePayload = 0)? -> <> ; else -> <"var payload any"> }
+    ++ (testLines cx p usePayload 1 arms argss)
+    ++ <"if hits > 1 {", "fail(\"2つの条件が同時に成り立ちました\")", "}", "switch which {"> ++ (arms -> guardCases cx p d n 1)
+    ++ <"default:"> ++ (fb -> genTo cx (p -> child (2 * n + 1)) d) ++ <"}", "}">;
+
+(* 腕ごとの「テストして、成り立てば数えて覚える」 *)
+testLines cx p usePayload j arms argss := arms -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(t | targs | b | body) |-> argss -> (:)? -> { Up(args | others) |->
+    { (b = "_")? -> boolTest? t args -> { Up(e) |-> <<"if ", e, " {"> -> concat> ; Down |-> <<"if _, ok := ", testCall t args, "; ok {"> -> concat> } ;
+      else -> <<"if got, ok := ", testCall t args, "; ok {"> -> concat> } -> hd |->
+    hd ++ <"hits++", <"which = ", j -> showInt> -> concat> ++ { (b = "_")? -> <> ; else -> <"payload = got"> } ++ <"}"> ++ (others -> testLines cx p usePayload (j + 1) rest) ;
+    Down |-> <> } } ;
+  Down |-> <>
+};
+
+(* 腕ごとの case。腕 j の本体は p の (n + j) 番目の子 *)
+guardCases cx p d n j := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(t | targs | b | body) |->
+    <<"case ", j -> showInt, ":"> -> concat> ++ (bindPayload cx (p -> child (n + j)) d b body "payload") ++ (rest -> guardCases cx p d n (j + 1)) } ;
+  Down |-> <>
+};
+
+(* ---- プログラム全体 ---- *)
+
+(* 定義 1 つ。rec の組の定義は、関数でなければならない。rec の組には、1 から番号をつける *)
+type DefItem := PlainItem (Str | Core) +| RecItem (Str | Core | Int);
+
+itemName : DefItem => Str;
+itemName := _ -> { PlainItem(n | c) |-> n ; RecItem(n | c | g) |-> n };
+
+itemCore : DefItem => Core;
+itemCore := _ -> { PlainItem(n | c) |-> c ; RecItem(n | c | g) |-> c };
+
+defPlain : Def => DefItem;
+defPlain := _ -> { Def(n | c) |-> (n | c) -> DefItem.PlainItem };
+
+defRec : Int => Def => DefItem;
+defRec i := _ -> { Def(n | c) |-> (n | c | i) -> DefItem.RecItem };
+
+(* 定義の組の並びを、定義の並びにする(順序はそのまま) *)
+flattenGroup : (Int | Group) => DefItem*;
+flattenGroup := _ -> (i | g) |-> g -> { Plain(ds) |-> ds -> map defPlain ; Rec(ds) |-> ds -> map (defRec i) };
+
+flatten : Group* => DefItem*;
+flatten := _ -> numbered -> map flattenGroup -> joinAll;
+
+isLam? : Core => u'Core +| d'Core;
+isLam? := _ -> c |-> c -> { CLam |-> c -> inU ; else |-> c -> inD };
+
+(* 関数でない定義は、評価するだけで止まるかもしれないので、いつも残す *)
+nonLam? : DefItem => u'DefItem +| d'DefItem;
+nonLam? := _ -> it |-> it -> itemCore -> isLam? -> { Up |-> it -> inD ; Down |-> it -> inU };
+
+(* main と、関数でない定義から、たどれる名前 *)
+reach : (Str | Core)* => Str* => Str* => Str*;
+rec reach tbl seen := _ -> (:)? -> {
+  Up(n | rest) |-> n -> in seen? -> {
+    Up |-> rest -> reach tbl seen ;
+    Down |-> tbl -> lookup? n -> {
+      Up(c) |-> ((c -> refs) ++ rest) -> reach tbl ((n | seen) -> (:)) ;
+      Down |-> rest -> reach tbl seen
+    }
+  } ;
+  Down |-> seen
+};
+
+(* 関数の定義は、たどれたものだけ残す。評価の順は変えない *)
+keepIt : Str* => DefItem => u'DefItem +| d'DefItem;
+keepIt seen := _ -> it |-> it -> itemCore -> isLam? -> {
+  Down |-> it -> inU ;
+  Up |-> it -> itemName -> in seen? -> { Up |-> it -> inU ; Down |-> it -> inD }
+};
+
+keepItems : DefItem* => DefItem*;
+keepItems := _ -> items |->
+  items -> map (fn [ it |-> (it -> itemName | it -> itemCore) ]) -> tbl |->
+  items -> keep nonLam? -> map (fn [ it |-> it -> itemCore -> refs ]) -> joinAll -> roots |->
+  (<"main"> ++ roots) -> reach tbl <> -> seen |->
+  items -> keep (keepIt seen);
+
+optItem : DefItem => DefItem;
+optItem := _ -> { PlainItem(n | c) |-> (n | c -> optimize) -> DefItem.PlainItem ; RecItem(n | c | g) |-> (n | c -> optimize | g) -> DefItem.RecItem };
+
+(* ---- 関数の形: 直接呼べる Go の関数にするか ---- *)
+
+(* 名前 | 引数の数 | 組の番号 | 引数の名前 | 本体 | 末尾の呼び出し(自分や別の大域の名前、わからなければ "") |
+   末尾でない呼び出しの名前 | ループにするか(1 か 0)| 深さを数えるか(1 か 0)。
+   引数の数が 0 なのは、関数でない定義と main *)
+type Fn := Fn (Str | Int | Int | Str* | Core | Str* | Str* | Int | Int);
+
+fnName : Fn => Str;
+fnName := _ -> { Fn(n | ar | g | ps | b | ts | nts | lp | ct) |-> n };
+
+(* 関数でない定義 *)
+valueFn? : Fn => u'Fn +| d'Fn;
+valueFn? := _ -> f |-> f -> { Fn(n | ar | g | ps | b | ts | nts | lp | ct) |-> { (ar = 0)? -> f -> inU ; else -> f -> inD } };
+
+funcFn? : Fn => u'Fn +| d'Fn;
+funcFn? := _ -> f |-> f -> valueFn? -> { Up |-> f -> inD ; Down |-> f -> inU };
+
+arityOf : Str => Core => Int;
+arityOf n c := { (n = "main")? -> 0 ; else -> c -> peel 4 -> (ps | b) |-> ps -> length };
+
+shapeOf : DefItem => (Str | Int | Int);
+shapeOf := _ -> { PlainItem(n | c) |-> (n | arityOf n c | 0) ; RecItem(n | c | g) |-> (n | arityOf n c | g) };
+
+arityEntry? : (Str | Int | Int) => u'(Str | Int) +| d'(Str | Int | Int);
+arityEntry? := _ -> sh |-> sh -> (n | ar | g) |-> { (ar = 0)? -> sh -> inD ; else -> (n | ar) -> inU };
+
+gidEntry : (Str | Int | Int) => (Str | Int);
+gidEntry := _ -> (n | ar | g) |-> (n | g);
+
+(* 末尾の呼び出しの種類: 引数の数がちょうどの大域の関数なら、その名前。それ以外は "" *)
+tailKind : (Str | Int)* => Evt => Str;
+tailKind arities := _ -> { Evt(tl | name | argc) |-> { (name = "")? -> "" ; else -> arities -> lookup? name -> { Up(ar) |-> { (ar = argc)? -> name ; else -> "" } ; Down |-> "" } } };
+
+tailEvt? : Evt => u'Evt +| d'Evt;
+tailEvt? := _ -> e |-> e -> { Evt(tl | name | argc) |-> { (tl = 1)? -> e -> inU ; else -> e -> inD } };
+
+nonTailName? : Evt => u'Str +| d'Evt;
+nonTailName? := _ -> e |-> e -> { Evt(tl | name | argc) |-> { (tl = 0)? -> { (name = "")? -> e -> inD ; else -> name -> inU } ; else -> e -> inD } };
+
+(* 同じ rec の組の関数 *)
+sameGroup? : (Str | Int)* => Int => Str => u'Str +| d'Str;
+sameGroup? gids gid := _ -> t |-> gids -> lookup? t -> { Up(g) |-> { (g = gid)? -> t -> inU ; else -> t -> inD } ; Down |-> t -> inD };
+
+mkFn : (Str | Int)* => (Str | Int)* => Str => Core => Int => Fn;
+mkFn arities gids n c gid := c -> peel 4 -> (ps | body) |-> ps -> length -> ar |-> (n | 0 | gid | <> | c | <> | <> | 0 | 0) -> Fn.Fn -> zero |-> {
+  (n = "main")? -> zero ;
+  else -> { (ar = 0)? -> zero ;
+    else -> body -> evts ps 1 -> es |-> es -> keep tailEvt? -> map (tailKind arities) -> tails |-> es -> keep nonTailName? -> nts |-> body -> lamsIn -> lm |->
+      n -> in tails? -> { Up |-> { (lm = 0)? -> 1 ; else -> 0 } ; Down |-> 0 } -> lp |->
+      { (gid = 0)? -> 0 ; else -> nts -> keep (sameGroup gids gid?) -> (:)? -> { Up |-> 1 ; Down |-> 0 } } -> ct |->
+      (n | ar | gid | ps | body | tails | nts | lp | ct) -> Fn.Fn
+  }
+};
+
+fnOf : (Str | Int)* => (Str | Int)* => DefItem => Fn;
+fnOf arities gids := _ -> { PlainItem(n | c) |-> mkFn arities gids n c 0 ; RecItem(n | c | g) |-> mkFn arities gids n c g };
+
+(* 末尾の呼び出しのうち、ループにしないもの *)
+otherTails : Fn => Str*;
+otherTails := _ -> { Fn(n | ar | g | ps | b | ts | nts | lp | ct) |-> { (lp = 1)? -> ts -> without n ; else -> ts } };
+
+(* 末尾の呼び出しが、ループにする自分だけ(なし)の関数。ほかの関数の末尾の呼び出しから、ふつうに呼んでよい *)
+leaf? : Fn => u'Fn +| d'Fn;
+leaf? := _ -> f |-> f -> funcFn? -> { Down |-> f -> inD ; Up |-> f -> otherTails -> (:)? -> { Up |-> f -> inD ; Down |-> f -> inU } };
+
+(* 「あとで呼ぶ」印を返しうる関数: 末尾で、わからないものを呼ぶか、leaf でない関数を呼ぶ *)
+notLeaf? : Str* => Str => u'Str +| d'Str;
+notLeaf? leafNames := _ -> t |-> { (t = "")? -> t -> inU ; else -> t -> in leafNames? -> { Up |-> t -> inD ; Down |-> t -> inU } };
+
+thunky? : Str* => Fn => u'Fn +| d'Fn;
+thunky? leafNames := _ -> f |-> f -> funcFn? -> { Down |-> f -> inD ; Up |-> f -> otherTails -> keep (notLeaf? leafNames) -> (:)? -> { Up |-> f -> inU ; Down |-> f -> inD } };
+
+(* 大域の名前に、Go の名前をつける。main は mainValue(runtime.go が表示する値) *)
+assignFrom : Str* => (Str | Int | Int)* => (Str | GInfo)*;
+rec assignFrom taken := _ -> (:)? -> {
+  Up(sh | rest) |-> sh -> (n | ar | gid) |-> { (n = "main")? -> "mainValue" ; else -> n -> goIdent } -> base |->
+    { (n = "main")? -> pickName taken <> base 1 ; else -> pickName taken reservedNames base 1 } -> g |->
+    rest -> assignFrom ((g | taken) -> (:)) -> more |-> ((n | (g | ar | gid) -> GInfo.GInfo) | more) -> (:) ;
+  Down |-> <>
+};
+
+globalGo : Cx => Str => Str;
+globalGo cx x := cx -> cxGlobals -> lookup? x -> { Up(info) |-> info -> { GInfo(g | n | gid) |-> g } ; Down |-> x };
+
+(* 関数や値の型を、コメントで添える *)
+sigComment : (Str | Str)* => Str => Str*;
+sigComment sigs name := sigs -> lookup? name -> { Up(t) |-> <<"// ", name, " : ", t> -> concat> ; Down |-> <> };
+
+(* 直接呼べる関数 1 つの Go の func *)
+funcLines : (Str | Str)* => Cx => Fn => Str*;
+funcLines sigs cx := _ -> f |-> f -> { Fn(name | n | gid | params | body | tails | nts | lp | ct) |->
+  globalGo cx name -> g |-> params -> bindOpenNames cx -> (gs | cx2) |->
+  { (lp = 1)? -> cx2 -> withSelf <(name | gs)> ; else -> cx2 -> withSelf <> } -> cx3 |->
+  body -> genTo cx3 "" (() -> Dest.ToRet) -> bodyLines |->
+  (sigComment sigs name) ++ <<"func ", g, "(", gs -> join ", ", " any) any {"> -> concat>
+    ++ { (ct = 1)? -> <"defer enter()()"> ; else -> <> }
+    ++ { (lp = 1)? -> <"for {"> ++ bodyLines ++ <"}"> ; else -> bodyLines }
+    ++ <"}", ""> };
+
+(* 定義 1 つの文(関数でないもの)。そうでないのに、rec の組なら止まる *)
+defLines : Cx => Str => Core => Str*;
+defLines cx x c := c -> genTo cx "" (varRef cx x -> Dest.ToVar) -> ls |-> c -> isLam? -> {
+  Up |-> ls ;
+  Down |-> ls -> length -> n |-> { (n = 1)? -> ls ; else -> <"{"> ++ ls ++ <"}"> }
+};
+
+valueLines : Cx => Fn => Str*;
+valueLines cx := _ -> f |-> f -> { Fn(name | n | gid | params | body | tails | nts | lp | ct) |->
+  { (gid = 0)? -> defLines cx name body ; else -> body -> isLam? -> { Up |-> defLines cx name body ; Down |-> <<"fail(", <name, " は rec の組の定義なのに、関数ではありません"> -> concat -> goQuote, ")"> -> concat> } } };
+
+(* 構成子の表の 1 行: 和の番号 * 256 + タグ: "名前" *)
+ctorLine : (Int | Int | Str) => Str;
+ctorLine := _ -> (s | t | n) |-> <(s * 256 + t) -> showInt, ": ", n -> goQuote, ","> -> concat;
+
+usedCtor? : (Int | Int)* => (Int | Int | Str) => u'(Int | Int | Str) +| d'(Int | Int | Str);
+usedCtor? keys := _ -> c |-> c -> (s | t | n) |-> (s | t) -> in keys? -> { Up |-> c -> inU ; Down |-> c -> inD };
+
+sumOf : (Int | Int | Str) => Int;
+sumOf := _ -> (s | t | n) |-> s;
+
+(* 和ごとの構成子の数: (和の番号 | 数) *)
+countOfSum : (Int | Int | Str)* => Int => (Int | Int);
+countOfSum ctors s := (s | ctors -> map sumOf -> keep (same s?) -> length);
+
+sumSizes : (Int | Int | Str)* => (Int | Int)*;
+sumSizes := _ -> ctors |-> ctors -> map sumOf -> dedupAll <> -> map (countOfSum ctors);
+
+(* 使っている構成子に、Go の定数の名前をつける: (和の番号 * 256 + タグ | 名前)。taken は、すでに使った Go の名前 *)
+assignCtors : Str* => (Int | Int | Str)* => (Int | Str)*;
+rec assignCtors taken := _ -> (:)? -> {
+  Up(c | rest) |-> c -> (s | t | n) |-> n -> goIdent -> base |-> pickName taken reservedNames base 1 -> g |->
+    rest -> assignCtors ((g | taken) -> (:)) -> more |-> (((s * 256 + t) | g) | more) -> (:) ;
+  Down |-> <>
+};
+
+constGo : (Int | Str) => Str;
+constGo := _ -> (key | g) |-> g;
+
+constLine : (Int | Str) => Str;
+constLine := _ -> (key | g) |-> <g, " = ", (key / 256) -> showInt, "*256 + ", (key mod 256) -> showInt> -> concat;
+
+(* Core のプログラムを Go に。ctors は (和の番号 | タグ | 名前) の表で、定数の名前と、main の値を書き出すときの名前に使う。
+   sigs は (名前 | 型を書いた文字列) の表で、あれば関数の上にコメントで書く *)
+goProgram : (Int | Int | Str)* => (Str | Str)* => Group* => Str;
+goProgram ctors sigs gs := gs -> flatten -> keepItems -> map optItem -> ks |->
+  ks -> map shapeOf -> shapes |->
+  shapes -> assignFrom <> -> gl |->
+  gl -> map infoGo -> goNames |->
+  ks -> map itemCore -> map keysIn -> joinAll -> dedupAll <> -> keys |->
+  ctors -> keep (usedCtor? keys) -> usedCtors |->
+  usedCtors -> assignCtors goNames -> constNames |->
+  shapes -> keep arityEntry? -> arities |->
+  shapes -> map gidEntry -> gids |->
+  ks -> map (fnOf arities gids) -> fns |->
+  fns -> keep leaf? -> map fnName -> leafNames |->
+  fns -> keep (thunky? leafNames) -> map fnName -> thunkyNames |->
+  (gl | <> | reservedNames ++ goNames ++ (constNames -> map constGo) | thunkyNames | leafNames | <> | (constNames | ctors -> sumSizes)) -> Cx.Cx -> cx |->
+  fns -> keep valueFn? -> values |-> fns -> keep funcFn? -> funcs |->
+  <"// ---- ここから sara2go が書いたもの(gen.sara)----">
+    ++ ("main" -> in (fns -> map fnName)? -> { Up |-> <"const hasMain = true"> ; Down |-> <"const hasMain = false", "var mainValue any"> })
+    ++ { (constNames = <>)? -> <> ; else -> <"", "const ("> ++ (constNames -> map constLine) ++ <")"> }
+    ++ (values -> map (fn [ f |-> (sigComment sigs (f -> fnName)) ++ <<"var ", globalGo cx (f -> fnName), " any"> -> concat> ]) -> joinAll)
+    ++ <"var ctorNames = map[int]string{"> ++ (usedCtors -> map ctorLine) ++ <"}", "">
+    ++ (funcs -> map (funcLines sigs cx) -> joinAll)
+    ++ <"func defineAll() {"> ++ (values -> map (valueLines cx) -> joinAll) ++ <"}"> -> unlines;

@@ -1,0 +1,18 @@
+(* 出力: main = ("負" | "零" | "大" | "小" | 7 | 7 | 0) *)
+(* 腕が 3 つの Guard(並列。成り立つのはちょうど 1 つ)、else、腕の本体が引数を使うこと *)
+classify : Int => Str;
+classify := _ -> {
+  (_ < 0)? -> "負" ;
+  (_ = 0)? -> "零" ;
+  (_ > 100)? -> "大" ;
+  else -> "小"
+};
+
+pick : (Int | Int) => Int;
+pick := _ -> (a | b) |-> {
+  (a < b)? -> b - a ;
+  (b < a)? -> a - b ;
+  else -> 0
+};
+
+main := ( (0 - 5) -> classify | 0 -> classify | 500 -> classify | 50 -> classify | (3 | 10) -> pick | (10 | 3) -> pick | (4 | 4) -> pick );

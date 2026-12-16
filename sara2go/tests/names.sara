@@ -1,0 +1,27 @@
+(* 出力: main = (5 | 42 | 6 | -7 | 3 | Up 2 | Down 9 | 40 | 9) *)
+(* Go の予約語や、ランタイムの名前と同じ名前を、定義にも引数にも使う。使い回した名前の影も *)
+func : Int => Int;
+func := _ -> n |-> n + 1;
+
+range : Int => Int => Int;
+range go := _ -> var |-> go * var;
+
+apply : (Int => Int) => Int => Int;
+apply show := _ -> fail |-> fail -> show;
+
+add : Int => Int => Int;
+add nil := _ -> string |-> nil - string;
+
+len : Int* => Int;
+rec len := _ -> (:)? -> { Up(append | defer) |-> (defer -> len) + 1 ; Down |-> 0 };
+
+ok? : Int => u'Int +| d'Int;
+ok? := _ -> x' |-> { (x' < 3)? -> x' -> inU ; else -> x' -> inD };
+
+十倍 : Int => Int;
+十倍 := _ -> 値 |-> 値 * 10;
+
+shadow : Int => Int;
+shadow := _ -> x |-> x + 1 -> x |-> x * 2 -> x |-> x - 3;
+
+main := ( 4 -> func | 6 -> range 7 | 5 -> apply func | 10 -> add 3 | <1, 2, 3> -> len | 2 -> ok? | 9 -> ok? | 4 -> 十倍 | 5 -> shadow );

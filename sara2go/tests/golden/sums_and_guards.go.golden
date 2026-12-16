@@ -1,0 +1,60 @@
+// ---- ここから sara2go が書いたもの(gen.sara)----
+const hasMain = true
+
+const (
+	Red  = 5*256 + 1
+	Blue = 5*256 + 3
+)
+
+var mainValue any
+var ctorNames = map[int]string{
+	1281: "Red",
+	1283: "Blue",
+}
+
+// warm : 色 => Str
+func warm(v any) any {
+	switch sw := asInject(v); sw.Sum*256 + sw.Tag {
+	case Red:
+		return "暖"
+	default:
+		return "寒"
+	}
+}
+
+// pick : (Int | Int) => Int
+func pick(v any) any {
+	a, b := open2(v)
+	{
+		hits := 0
+		var which int
+		if lessThan(a, b) {
+			hits++
+			which = 1
+		}
+		if lessThan(b, a) {
+			hits++
+			which = 2
+		}
+		if hits > 1 {
+			fail("2つの条件が同時に成り立ちました")
+		}
+		switch which {
+		case 1:
+			return sub(b, a)
+		case 2:
+			return sub(a, b)
+		default:
+			return int64(0)
+		}
+	}
+}
+
+// adder : Int => Int => Int
+func adder(n, x any) any {
+	return add(x, n)
+}
+
+func defineAll() {
+	mainValue = Tuple{warm(inj(Red, Tuple{})), warm(inj(Blue, Tuple{})), pick(Tuple{int64(3), int64(10)}), adder(int64(3), int64(5))}
+}

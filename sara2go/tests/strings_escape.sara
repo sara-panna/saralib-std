@@ -1,0 +1,2 @@
+(* Go の文字列リテラルに、そのまま書けない字(制御文字、NUL、DEL、向きを変える字、BOM)。出力にも制御文字が出るので、固定の出力は書かず、isara との一致だけを確かめる *)
+main := ( "cr\rlf\n" | "\u{202E}bidi" | "del\u{7F}" | "nul\u{0}x" | "bom\u{FEFF}" | "soft\u{AD}hyphen" | "line\u{2028}sep" | "\u{1F}unit" | "x\u{85}y" );

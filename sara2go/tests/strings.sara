@@ -1,0 +1,7 @@
+(* 出力: main = ("tab\there" | "quote\"s and \\ backslash" | "new\nline" | "絵文字😀" | 6 | 233 | Up 'é' | Down () | Down () | Up ('日' | "本") | Down () | "x" | "abc" | Up "hé" | Down () | Down () | Up "abc" | Down "b" | 'a' | '\'' | '\n' | '\u{1}') *)
+(* 文字列の中の特別な字(引用符、円記号、改行、タブ、絵文字)と、字の操作 *)
+main := ( "tab\there" | "quote\"s and \\ backslash" | "new\nline" | "絵文字😀"
+        | "héllo" -> lenBytes | 'é' -> codePoint | 233 -> fromCodePoint? | 55296 -> fromCodePoint? | 1114112 -> fromCodePoint?
+        | "日本" -> unconsScalar? | "" -> unconsScalar? | 'x' -> toStr | <"a", "b", "c"> -> concat
+        | ("héllo" | (0 | 3)) -> sliceSpan? | ("héllo" | (0 | 2)) -> sliceSpan? | ("héllo" | (1 | 9)) -> sliceSpan?
+        | "abc" -> (_ < "abd")? | "b" -> (_ < "abd")? | 'a' | '\'' | '\n' | '\u{1}' );

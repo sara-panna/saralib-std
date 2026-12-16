@@ -1,0 +1,28 @@
+(* 出力: main = (Node (Node (Leaf () | 2 | Leaf ()) | 5 | Node (Leaf () | 8 | Leaf ())) | 15 | "暖" | "寒" | Green () | 3 | Line (1 | 2)) *)
+(* 自分で作った和(いくつも)と、再帰する型。値の表示は、構成子の名前。else は流れてきた値そのものを受ける *)
+type 色 := Red +| Green +| Blue;
+type 木 A := Leaf +| Node (木 A | A | 木 A);
+type 図 := Dot +| Line (Int | Int) +| Group 図*;
+
+insert : Int => 木 Int => 木 Int;
+rec insert x := _ -> { Leaf |-> (() -> 木.Leaf | x | () -> 木.Leaf) -> 木.Node ;
+                       Node(l | v | r) |-> { (x < v)? -> (l -> insert x | v | r) -> 木.Node ;
+                                              (v < x)? -> (l | v | r -> insert x) -> 木.Node ;
+                                              else -> (l | v | r) -> 木.Node } };
+
+sumTree : 木 Int => Int;
+rec sumTree := _ -> { Leaf |-> 0 ; Node(l | v | r) |-> (l -> sumTree) + v + (r -> sumTree) };
+
+warm : 色 => Str;
+warm := _ -> { Red |-> "暖" ; else |-> "寒" };
+
+rec size : 図 => Int
+and sizes : 図* => Int;
+size := _ -> { Dot |-> 1 ; Line |-> 2 ; Group(xs) |-> xs -> sizes };
+sizes := _ -> (:)? -> { Up(h | t) |-> (h -> size) + (t -> sizes) ; Down |-> 0 };
+
+tree : 木 Int;
+tree := <5, 2, 8> -> fold_left (() -> 木.Leaf) (fn [ (x | t) |-> t -> insert x ]);
+
+main := ( tree | tree -> sumTree | () -> 色.Red -> warm | () -> 色.Blue -> warm | () -> 色.Green
+        | <() -> 図.Dot, (1 | 2) -> 図.Line> -> 図.Group -> size | (1 | 2) -> 図.Line );

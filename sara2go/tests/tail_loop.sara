@@ -1,0 +1,15 @@
+(* 出力: main = (6000000 | "偶数" | "奇数" | 2000000) *)
+(* 末尾再帰は Go のスタックを積まない: 300 万回のループと、相互再帰 100 万段、二段の関数を呼ぶ末尾再帰 *)
+loop : Int => Int => Int;
+rec loop acc := _ -> n |-> { (n = 0)? -> acc ; else -> (n - 1) -> loop (acc + 2) };
+
+rec even : Int => Str
+and odd : Int => Str;
+even := _ -> (_ = 0)? -> { Up |-> "偶数" ; Down |-> (_ - 1) -> odd };
+odd := _ -> (_ = 0)? -> { Up |-> "奇数" ; Down |-> (_ - 1) -> even };
+
+(* 末尾の位置で、let の続きと分岐の枝を通ってから呼ぶ *)
+walk : Int => Int => Int;
+rec walk total := _ -> n |-> { (n = 0)? -> total ; else -> (n - 1) -> d |-> { (d mod 2 = 0)? -> d -> walk (total + 1) ; else -> d -> walk (total + 3) } };
+
+main := ( 3_000_000 -> loop 0 | 1_000_000 -> even | 1_000_001 -> even | 1_000_000 -> walk 0 );
