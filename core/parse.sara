@@ -255,13 +255,16 @@ tryComparison cx := _ -> tryConcatenation cx ->? try (fn [ (a | st) |-> st -> sy
   Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op "=" (a | b) ]) ;
   Down |-> st -> lessSym? -> {
     Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op "<" (a | b) ]) ;
-    Down |-> st -> anySymAt <"!=", "<=">? -> {
-      Up(s) |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op s (a | b) ]) ;
-      Down |-> cx -> (l | ks) |-> l -> {
-        InList |-> (a | st) -> inU ;
-        OutList |-> st -> anySymAt <">", ">=">? -> {
-          Up(s) |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op s (a | b) ]) ;
-          Down |-> (a | st) -> inU
+    Down |-> st -> symAt 0 "!="? -> {
+      Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op "!=" (a | b) ]) ;
+      Down |-> st -> anySymAt <"<=", ">=">? -> {
+        Up |-> st -> fail "<= と >= はありません。整数なら < と > で書き、そうでなければガードの else で裏を受けます" ;
+        Down |-> cx -> (l | ks) |-> l -> {
+          InList |-> (a | st) -> inU ;
+          OutList |-> st -> symAt 0 ">"? -> {
+            Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op ">" (a | b) ]) ;
+            Down |-> (a | st) -> inU
+          }
         }
       }
     }

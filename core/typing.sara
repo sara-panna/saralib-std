@@ -143,7 +143,7 @@ says := _ -> {
   MissingArm(c) |-> f"{c} の枝がありません" ;
   CompareFunction |-> "関数どうしは比べられません" ;
   CompareDifferent |-> "違う型どうしは比べられません" ;
-  LessType |-> "< > <= >= で比べられるのは、数と Str です" ;
+  LessType |-> "< と > で比べられるのは、数と Str です" ;
   ProjRange |-> "束に、その番号の成分がありません" ;
   OpenCount |-> "受ける名前の数が、束の成分の数と違います" ;
   NeedSignature |-> "関数にはシグネチャが要ります"
@@ -432,7 +432,7 @@ arithOp? : Str => u'Str +| d'Str;
 arithOp? := _ -> in <"+", "-", "*", "/", "mod">?;
 
 cmpOp? : Str => u'Str +| d'Str;
-cmpOp? := _ -> in <"=", "<", ">", "!=", "<=", ">=">?;
+cmpOp? := _ -> in <"=", "<", ">", "!=">?;
 
 (* 期待する型: 決まっていない(Free)か、決まっている(Expect) *)
 type Want := Free +| Expect Ty;

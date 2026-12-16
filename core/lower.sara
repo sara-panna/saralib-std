@@ -314,14 +314,12 @@ lowerAll lx fl p := _ -> numbered -> map (lowerAt lx fl p);
 lowerAt lx fl p := _ -> (i | h) |-> h -> lowerE lx fl (p -> childAt i);
 
 (* 条件の中の比べる式。(テスト | 引数 | 裏返すか)。裏返すは 1。
-   a > b は b < a、a != b は a = b の裏、a <= b は b < a の裏、a >= b は a < b の裏 *)
+   a > b は b < a、a != b は a = b の裏。<= と >= は持たない(整数は < と >、ほかは区間で書く) *)
 cmpOf lx fl p c := c -> nodeIn -> {
   EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> {
     (o = "=")? -> (() -> Test.Eq | <ca, cb> | 0) ;
     (o = "!=")? -> (() -> Test.Eq | <ca, cb> | 1) ;
     (o = ">")? -> (() -> Test.Lt | <cb, ca> | 0) ;
-    (o = "<=")? -> (() -> Test.Lt | <cb, ca> | 1) ;
-    (o = ">=")? -> (() -> Test.Lt | <ca, cb> | 1) ;
     else -> (() -> Test.Lt | <ca, cb> | 0)
   } ;
   else |-> (() -> Test.Eq | <missing 0, missing 0> | 0)
