@@ -1,4 +1,4 @@
-(* 出力: main = <"ok", "Int が要るところに、Str があります", "ok", "Blue の枝がありません", "Red は、ここで何の型になるか分かりません。シグネチャに結果の型を書くか、型の名前を付けて 型.Red と書きます", "ok", "Int が要るところに、Str があります", "ok", "ok", "add の [ ] の中の引数は、-> で流します(x -> add …。設定は 1 個)", "ok", "f: 関数にはシグネチャが要ります"> *)
+(* 出力: main = <"ok", "Int が要るところに、Str があります", "ok", "Blue の枝がありません", "Red は、ここで何の型になるか分かりません。シグネチャに結果の型を書くか、型の名前を付けて 型.Red と書きます", "ok", "Int が要るところに、Str があります", "ok", "ok", "add の [ ] の中の引数は、-> で流します(x -> add …。設定は 1 個)", "ok", "f: 関数にはシグネチャが要ります", "< > <= >= で比べられるのは、数と Str です"> *)
 (* core.typing: 小さいプログラムの型を確かめる(std なし、標準の先頭 preludeSrc だけ) *)
 use core.parse;
 use core.typing;
@@ -32,5 +32,6 @@ main := <
   "inc : Int => Int;\ninc := _ -> x |-> x + 1;\nmain := (1 | 2) -> eachLane inc;",
   "add : Int => [Int => Int];\nadd a := _ -> b |-> a + b;\nmain := add 1 2;",
   "add : Int => [Int => Int];\nadd a := _ -> b |-> a + b;\nmain := 2 -> add 1;",
-  "f := _ -> x |-> x + 1;\nmain := 1;"
+  "f := _ -> x |-> x + 1;\nmain := 1;",
+  "h : Char => Str;\nh := _ -> c |-> { (c <= 'a')? -> \"x\" ; else -> \"y\" };\nmain := 'a' -> h;"
 > -> map tc;

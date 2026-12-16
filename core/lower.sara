@@ -201,14 +201,34 @@ rec upTo i n := { (i > n)? -> <> ; else -> (i | n -> upTo (i + 1)) -> (:) };
 laneName : Int* => Int => Str;
 laneName q := _ -> i |-> q -> childAt i -> fresh "l";
 
+(* 腕がなければ、残りの式そのもの *)
+asGuard : Core => GArm* => Core;
+asGuard fb := _ -> gs |-> gs -> (:)? -> { Up |-> (gs | fb) -> Core.CGuard ; Down |-> fb };
+asGuard' : GArm* => Core => Core;
+asGuard' gs := _ -> fb |-> gs -> asGuard fb;
+
+(* 裏返す腕を外す。Core のテストは「成り立つ」だけなので、
+   { P… ; (not t)? -> n ; R… ; else -> e } は
+   { P… ; else -> { t? -> { R… ; else -> e } ; else -> n } } にする。上から順に試すのと同じ意味 *)
+peelNot : GArm* => Core => (GArm | Int)* => Core;
+rec peelNot ps fb := _ -> (:)? -> {
+  Up(h | rest) |-> h -> (a | neg) |-> {
+    (neg = 1)? -> a -> { GArm(t | args | x | body) |->
+      <(t | args | x | rest -> peelNot <> fb) -> GArm.GArm> -> asGuard body -> asGuard' ps } ;
+    else -> rest -> peelNot (ps ++ <a>) fb
+  } ;
+  Down |-> fb -> asGuard' ps
+};
+
+
 rec lowerE : Lx => Flow => Int* => Expr Span => Core
 and stageE : Lx => Flow => Str => Int* => Expr Span => Core
 and lowerAll : Lx => Flow => Int* => (Expr Span)* => Core*
 and lowerAt : Lx => Flow => Int* => (Int | Expr Span) => Core
-and cmpOf : Lx => Flow => Int* => Expr Span => (Test | Core*)
+and cmpOf : Lx => Flow => Int* => Expr Span => (Test | Core* | Int)
 and condOf : Lx => Str => Int* => Expr Span => Core
-and guardArms : Lx => Flow => Int* => (Expr Span | Expr Span)* => GArm*
-and guardArmAt : Lx => Flow => Int* => (Int | (Expr Span | Expr Span)) => GArm
+and guardArms : Lx => Flow => Int* => (Expr Span | Expr Span)* => (GArm | Int)*
+and guardArmAt : Lx => Flow => Int* => (Int | (Expr Span | Expr Span)) => (GArm | Int)
 and switchOn : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => Core
 and armsOf : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => (Int | Int)* => Arm*
 and armAt : Lx => Str => Int* => (u'Core +| d'()) => Leaf* => (Int | (Int | Int)) => Arm
@@ -239,7 +259,7 @@ lowerE lx fl p e := e -> (sp | n) |-> sp -> (at | to) |-> n -> {
     else |-> b -> lowerE lx fx (p -> childAt 1) -> coreLam x
   } ;
   ESensorCond(c) |-> p -> fresh "c" -> x |-> c -> condOf lx x (p -> childAt 1) -> coreLam x ;
-  EBranchGuard(gs | fb) |-> (gs -> guardArms lx fl p | fb -> lowerE lx fl (p -> childAt ((gs -> count) + 1))) -> Core.CGuard ;
+  EBranchGuard(gs | fb) |-> gs -> guardArms lx fl p -> peelNot <> (fb -> lowerE lx fl (p -> childAt ((gs -> count) + 1))) ;
   EConsFn |-> (p -> fresh "x" | p -> fresh "h" | p -> fresh "t") -> (x | h | t) |-> coreOpen <h, t> (x -> coreVar) (corePrim (() -> Prim.Cons) <h -> coreVar, t -> coreVar>) -> coreLam x ;
   EConsTest |-> p -> asking (() -> Test.Uncons) ;
   EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> o -> arithPrim? -> {
@@ -293,23 +313,31 @@ perLane lx fl q f := _ -> (:)? -> {
 lowerAll lx fl p := _ -> numbered -> map (lowerAt lx fl p);
 lowerAt lx fl p := _ -> (i | h) |-> h -> lowerE lx fl (p -> childAt i);
 
-(* 条件の中の比べる式。a > b は b < a *)
+(* 条件の中の比べる式。(テスト | 引数 | 裏返すか)。裏返すは 1。
+   a > b は b < a、a != b は a = b の裏、a <= b は b < a の裏、a >= b は a < b の裏 *)
 cmpOf lx fl p c := c -> nodeIn -> {
   EOp(o | a | b) |-> (a -> lowerE lx fl (p -> childAt 1) | b -> lowerE lx fl (p -> childAt 2)) -> (ca | cb) |-> {
-    (o = "=")? -> (() -> Test.Eq | <ca, cb>) ;
-    (o = ">")? -> (() -> Test.Lt | <cb, ca>) ;
-    else -> (() -> Test.Lt | <ca, cb>)
+    (o = "=")? -> (() -> Test.Eq | <ca, cb> | 0) ;
+    (o = "!=")? -> (() -> Test.Eq | <ca, cb> | 1) ;
+    (o = ">")? -> (() -> Test.Lt | <cb, ca> | 0) ;
+    (o = "<=")? -> (() -> Test.Lt | <cb, ca> | 1) ;
+    (o = ">=")? -> (() -> Test.Lt | <ca, cb> | 1) ;
+    else -> (() -> Test.Lt | <ca, cb> | 0)
   } ;
-  else |-> (() -> Test.Eq | <missing 0, missing 0>)
+  else |-> (() -> Test.Eq | <missing 0, missing 0> | 0)
 };
 
-(* センサー ( 条件 )?: 流れてきた x を、成り立てば Up に、そうでなければ Down に包む *)
-condOf lx x p c := c -> cmpOf lx (x -> Flow.Flowing) p -> (t | args) |->
-  coreGuard1 t args (p -> fresh "g") (x -> coreVar -> inUp) (x -> coreVar -> inDown);
+(* センサー ( 条件 )?: 流れてきた x を、成り立てば Up に、そうでなければ Down に包む。裏返すなら逆に包む *)
+condOf lx x p c := c -> cmpOf lx (x -> Flow.Flowing) p -> (t | args | neg) |->
+  (x -> coreVar -> inUp | x -> coreVar -> inDown) -> (yes | no) |-> {
+    (neg = 1)? -> coreGuard1 t args (p -> fresh "g") no yes ;
+    else -> coreGuard1 t args (p -> fresh "g") yes no
+  };
 
 guardArms lx fl p := _ -> numbered -> map (guardArmAt lx fl p);
 guardArmAt lx fl p := _ -> (i | g) |-> g -> (c | b) |-> p -> childAt i -> q |->
-  c -> cmpOf lx fl (q -> childAt 1) -> (t | args) |-> (t | args | q -> fresh "g" | b -> lowerE lx fl (q -> childAt 2)) -> GArm.GArm;
+  c -> cmpOf lx fl (q -> childAt 1) -> (t | args | neg) |-> ((t | args | q -> fresh "g" | b -> lowerE lx fl (q -> childAt 2)) -> GArm.GArm | neg);
+
 
 (* 値 x を、枝で分ける。els は、余ったものを受ける式(else。なければ Down) *)
 switchOn lx x q els := _ -> leaves |-> leaves -> firstKeys <> -> ks |->

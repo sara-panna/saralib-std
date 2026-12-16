@@ -63,6 +63,10 @@ aName? := _ -> t |-> t -> { NameTok(x) |-> t -> inU ; else |-> t -> inD };
 symAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
 symAt? k s := _ -> st |-> st -> peekAt k -> sym s? -> answerWith st;
 
+(* 先頭の記号が xs のどれかなら、その記号 *)
+anySymAt? : Str* => Cursor => u'Str +| d'();
+anySymAt? xs := _ -> peek -> { SymTok(s) |-> s -> in xs? -> { Up |-> s -> inU ; Down |-> () -> inD } ; else |-> () -> inD };
+
 nameAt? : Int => Str => Cursor => u'Cursor +| d'Cursor;
 nameAt? k s := _ -> st |-> st -> peekAt k -> nameIs s? -> answerWith st;
 
@@ -251,11 +255,14 @@ tryComparison cx := _ -> tryConcatenation cx ->? try (fn [ (a | st) |-> st -> sy
   Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op "=" (a | b) ]) ;
   Down |-> st -> lessSym? -> {
     Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op "<" (a | b) ]) ;
-    Down |-> cx -> (l | ks) |-> l -> {
-      InList |-> (a | st) -> inU ;
-      OutList |-> st -> symAt 0 ">"? -> {
-        Up |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op ">" (a | b) ]) ;
-        Down |-> (a | st) -> inU
+    Down |-> st -> anySymAt <"!=", "<=">? -> {
+      Up(s) |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op s (a | b) ]) ;
+      Down |-> cx -> (l | ks) |-> l -> {
+        InList |-> (a | st) -> inU ;
+        OutList |-> st -> anySymAt <">", ">=">? -> {
+          Up(s) |-> st -> advance -> tryConcatenation cx ->? try (fn [ (b | st2) |-> st2 -> op s (a | b) ]) ;
+          Down |-> (a | st) -> inU
+        }
       }
     }
   }
