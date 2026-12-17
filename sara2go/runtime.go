@@ -20,7 +20,7 @@ import (
 //	Char     Char(Unicode のスカラ値)
 //	束       Tuple(() は長さ 0)
 //	リスト   *cons(nil が空)。つなぎ目は不変なので、共有してよい
-//	和の値   Inject(和の番号、タグ、中身)
+//	和の値   Inject(構成子 Ctor{和の番号, タグ}、中身)
 //	関数     Fun(1 引数。カリー化は Core の側がしている)
 
 type Char int32
@@ -29,9 +29,12 @@ type cons struct {
 	head any
 	tail *cons
 }
+
+// 構成子: 和の番号とタグ。どちらもいくつでもよい(数ひとつに詰めないので、重ならない)
+type Ctor struct{ Sum, Tag int }
 type Inject struct {
-	Sum, Tag int
-	P        any
+	Ctor
+	P any
 }
 type Fun func(any) any
 
@@ -186,8 +189,8 @@ func open4(v any) (any, any, any, any) {
 	return t[0], t[1], t[2], t[3]
 }
 
-// 和の値を、和の番号 * 256 + タグ から作る
-func inj(key int, p any) any { return Inject{key / 256, key % 256, p} }
+// 和の値を、構成子と中身から作る
+func inj(c Ctor, p any) any { return Inject{c, p} }
 
 func asInject(v any) Inject {
 	i, ok := v.(Inject)
@@ -381,7 +384,7 @@ func equal(a, b any) bool {
 			return true
 		case Inject:
 			y, ok := b.(Inject)
-			if !ok || x.Sum != y.Sum || x.Tag != y.Tag {
+			if !ok || x.Ctor != y.Ctor {
 				return false
 			}
 			a, b = x.P, y.P
@@ -564,11 +567,11 @@ func quoteChar(c Char) string {
 	return "'" + body + "'"
 }
 
-func ctorName(sum, tag int) string {
-	if n, ok := ctorNames[sum*256+tag]; ok {
+func ctorName(c Ctor) string {
+	if n, ok := ctorNames[c]; ok {
 		return n
 	}
-	return "タグ" + strconv.Itoa(tag)
+	return "タグ" + strconv.Itoa(c.Tag)
 }
 
 func show(v any) string {
@@ -592,7 +595,7 @@ func show(v any) string {
 		}
 		return "<" + strings.Join(parts, ", ") + ">"
 	case Inject:
-		return ctorName(x.Sum, x.Tag) + " " + show(x.P)
+		return ctorName(x.Ctor) + " " + show(x.P)
 	case Fun:
 		return "<関数>"
 	}

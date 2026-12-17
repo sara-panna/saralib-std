@@ -1,20 +1,20 @@
 // ---- ここから sara2go が書いたもの(gen.sara)----
 const hasMain = true
 
-const (
-	Red  = 5*256 + 1
-	Blue = 5*256 + 3
+var (
+	Red  = Ctor{5, 1}
+	Blue = Ctor{5, 3}
 )
 
 var mainValue any
-var ctorNames = map[int]string{
-	1281: "Red",
-	1283: "Blue",
+var ctorNames = map[Ctor]string{
+	Red:  "Red",
+	Blue: "Blue",
 }
 
 // warm : 色 => Str
 func warm(v any) any {
-	switch sw := asInject(v); sw.Sum*256 + sw.Tag {
+	switch sw := asInject(v); sw.Ctor {
 	case Red:
 		return "暖"
 	default:

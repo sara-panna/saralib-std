@@ -2,7 +2,7 @@
 const hasMain = true
 
 var mainValue any
-var ctorNames = map[int]string{}
+var ctorNames = map[Ctor]string{}
 
 // loop : Int => Int => Int
 func loop(acc, n any) any {

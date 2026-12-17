@@ -102,7 +102,7 @@ mangle := _ -> scalars -> mangleChars -> concat;
 
 (* Go の予約語、定義済みの名前、runtime.go が定義する名前、生成した Go が使う名前 *)
 reservedNames : Str*;
-reservedNames := <"Char", "Fun", "Inject", "Tuple", "add", "any", "append", "apply", "asInject", "badTest", "bool", "break", "byte", "call", "cap", "case", "chan", "clear", "close", "codePointOf", "comparable", "complex", "complex128", "complex64", "concatList", "cons", "consOnto", "const", "continue", "copy", "ctorName", "curry2", "curry3", "curry4", "debug", "default", "defer", "delete", "depth", "div", "divmod", "else", "enter", "equal", "error", "fail", "fallthrough", "false", "float32", "float64", "fmt", "for", "func", "go", "got", "goto", "hits", "if", "imag", "import", "inj", "int", "int16", "int32", "int64", "int8", "interface", "ints", "iota", "leave", "len", "lenBytesOf", "lessThan", "listLen", "main", "mainValue", "make", "map", "math", "max", "maxDepth", "min", "mkList", "mod", "mul", "new", "nil", "ok", "open1", "open2", "open3", "open4", "openTuple", "os", "overflow", "package", "panic", "payload", "pending", "print", "println", "proj", "quote", "quoteChar", "range", "real", "recover", "return", "rtError", "run", "rune", "select", "show", "strconv", "string", "strings", "struct", "sub", "sw", "switch", "tail1", "tail2", "tail3", "tail4", "tailSig", "tailcall", "testEq", "testFromCodePoint", "testLt", "testSliceSpan", "testUncons", "testUnconsScalar", "toStrOf", "true", "type", "uint", "uint16", "uint32", "uint64", "uint8", "uintptr", "unconsPair", "unconsScalarPair", "unit", "utf8", "var", "which", "ctorNames", "defineAll", "hasMain">;
+reservedNames := <"Char", "Ctor", "Fun", "Inject", "Tuple", "add", "any", "append", "apply", "asInject", "badTest", "bool", "break", "byte", "call", "cap", "case", "chan", "clear", "close", "codePointOf", "comparable", "complex", "complex128", "complex64", "concatList", "cons", "consOnto", "const", "continue", "copy", "ctorName", "curry2", "curry3", "curry4", "debug", "default", "defer", "delete", "depth", "div", "divmod", "else", "enter", "equal", "error", "fail", "fallthrough", "false", "float32", "float64", "fmt", "for", "func", "go", "got", "goto", "hits", "if", "imag", "import", "inj", "int", "int16", "int32", "int64", "int8", "interface", "ints", "iota", "leave", "len", "lenBytesOf", "lessThan", "listLen", "main", "mainValue", "make", "map", "math", "max", "maxDepth", "min", "mkList", "mod", "mul", "new", "nil", "ok", "open1", "open2", "open3", "open4", "openTuple", "os", "overflow", "package", "panic", "payload", "pending", "print", "println", "proj", "quote", "quoteChar", "range", "real", "recover", "return", "rtError", "run", "rune", "select", "show", "strconv", "string", "strings", "struct", "sub", "sw", "switch", "tail1", "tail2", "tail3", "tail4", "tailSig", "tailcall", "testEq", "testFromCodePoint", "testLt", "testSliceSpan", "testUncons", "testUnconsScalar", "toStrOf", "true", "type", "uint", "uint16", "uint32", "uint64", "uint8", "uintptr", "unconsPair", "unconsScalarPair", "unit", "utf8", "var", "which", "ctorNames", "defineAll", "hasMain">;
 
 (* t の後ろが、数字と _ だけで、数字で始まって数字で終わる名前(一時変数 t1_2 の形) *)
 rec pathLike : Int => Int* => Int;
@@ -163,7 +163,7 @@ type GInfo := GInfo (Str | Int | Int);
 
 (* 大域、局所(Core の名前 | Go の式)の並び(新しいものが先)、使えない Go の名前、
    末尾でない呼び出しで「あとで呼ぶ」印を返しうる関数の名前、末尾の呼び出しが自分だけの関数の名前、いま書いている関数(名前 | 引数の Go の名前。ループにするとき) *)
-type Cx := Cx ((Str | GInfo)* | (Str | Str)* | Str* | Str* | Str* | (Str | Str*)* | ((Int | Str)* | (Int | Int)*));
+type Cx := Cx ((Str | GInfo)* | (Str | Str)* | Str* | Str* | Str* | (Str | Str*)* | (((Int | Int) | Str)* | (Int | Int)*));
 
 cxGlobals : Cx => (Str | GInfo)*;
 cxGlobals := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> gs };
@@ -183,13 +183,17 @@ cxLeaf := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> lf };
 cxSelf : Cx => (Str | Str*)*;
 cxSelf := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> sf };
 
-(* 使っている構成子の Go の定数の名前(和の番号 * 256 + タグ | 名前)と、和ごとの構成子の数(和の番号 | 数) *)
-cxCtors : Cx => ((Int | Str)* | (Int | Int)*);
+(* 使っている構成子の Go の名前((和の番号 | タグ) | 名前)と、和ごとの構成子の数(和の番号 | 数) *)
+cxCtors : Cx => (((Int | Int) | Str)* | (Int | Int)*);
 cxCtors := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> ct };
 
-(* 和の番号とタグの Go の式: 名前の定数があればそれ、なければ 和の番号*256 + タグ *)
+(* 構成子(和の番号とタグ)の Go の式: 名前があればそれ、なければ Ctor{和の番号, タグ} *)
 keyExpr : Cx => Int => Int => Str;
-keyExpr cx s t := cx -> cxCtors -> (names | sizes) |-> names -> lookup? (s * 256 + t) -> { Up(n) |-> n ; Down |-> <s -> showInt, "*256 + ", t -> showInt> -> concat };
+keyExpr cx s t := cx -> cxCtors -> (names | sizes) |-> names -> lookup? (s | t) -> { Up(n) |-> n ; Down |-> (s | t) -> ctorLit };
+
+(* Ctor{和の番号, タグ}。和の番号もタグも、いくつでもよい(重ならない) *)
+ctorLit : (Int | Int) => Str;
+ctorLit := _ -> (s | t) |-> <"Ctor{", s -> showInt, ", ", t -> showInt, "}"> -> concat;
 
 withSelf : (Str | Str*)* => Cx => Cx;
 withSelf sf2 := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> (gs | ls | fx | th | lf | sf2 | ct) -> Cx.Cx };
@@ -645,7 +649,7 @@ genOpen cx p d xs e k := e -> genAtom cx (p -> child 1) -> (pe | ee) |-> xs -> b
 
 genSwitch cx p d e arms fb := e -> genAtom cx (p -> child 1) -> (pe | ee) |-> arms -> dedupArms <> -> armsU |->
   fb -> { Stop |-> armsU -> exhaustive? cx ; Fall |-> 0 } -> allCovered |->
-  pe ++ <"switch sw := asInject(", ee, "); sw.Sum*256 + sw.Tag {"> -> concat -> hd |-> <hd>
+  pe ++ <"switch sw := asInject(", ee, "); sw.Ctor {"> -> concat -> hd |-> <hd>
     ++ (armsU -> genCases cx p d allCovered 1)
     ++ { (allCovered = 1)? -> <> ; else -> fb -> genFallback cx p ee d ((armsU -> length) + 2) }
     ++ <"}">;
@@ -907,9 +911,9 @@ valueLines : Cx => Fn => Str*;
 valueLines cx := _ -> f |-> f -> { Fn(name | n | gid | params | body | tails | nts | lp | ct) |->
   { (gid = 0)? -> defLines cx name body ; else -> body -> isLam? -> { Up |-> defLines cx name body ; Down |-> <<"fail(", <name, " は rec の組の定義なのに、関数ではありません"> -> concat -> goQuote, ")"> -> concat> } } };
 
-(* 構成子の表の 1 行: 和の番号 * 256 + タグ: "名前" *)
-ctorLine : (Int | Int | Str) => Str;
-ctorLine := _ -> (s | t | n) |-> <(s * 256 + t) -> showInt, ": ", n -> goQuote, ","> -> concat;
+(* 構成子の名前の表の 1 行: Go の名前: "sara の名前" *)
+ctorLine : ((Int | Int | Str) | ((Int | Int) | Str)) => Str;
+ctorLine := _ -> (c | k) |-> c -> (s | t | n) |-> k -> (key | g) |-> <g, ": ", n -> goQuote, ","> -> concat;
 
 usedCtor? : (Int | Int)* => (Int | Int | Str) => u'(Int | Int | Str) +| d'(Int | Int | Str);
 usedCtor? keys := _ -> c |-> c -> (s | t | n) |-> (s | t) -> in keys? -> { Up |-> c -> inU ; Down |-> c -> inD };
@@ -924,19 +928,20 @@ countOfSum ctors s := (s | ctors -> map sumOf -> keep (same s?) -> length);
 sumSizes : (Int | Int | Str)* => (Int | Int)*;
 sumSizes := _ -> ctors |-> ctors -> map sumOf -> dedupAll <> -> map (countOfSum ctors);
 
-(* 使っている構成子に、Go の定数の名前をつける: (和の番号 * 256 + タグ | 名前)。taken は、すでに使った Go の名前 *)
-assignCtors : Str* => (Int | Int | Str)* => (Int | Str)*;
+(* 使っている構成子に、Go の名前をつける: ((和の番号 | タグ) | 名前)。taken は、すでに使った Go の名前 *)
+assignCtors : Str* => (Int | Int | Str)* => ((Int | Int) | Str)*;
 rec assignCtors taken := _ -> (:)? -> {
   Up(c | rest) |-> c -> (s | t | n) |-> n -> goIdent -> base |-> pickName taken reservedNames base 1 -> g |->
-    rest -> assignCtors ((g | taken) -> (:)) -> more |-> (((s * 256 + t) | g) | more) -> (:) ;
+    rest -> assignCtors ((g | taken) -> (:)) -> more |-> (((s | t) | g) | more) -> (:) ;
   Down |-> <>
 };
 
-constGo : (Int | Str) => Str;
+constGo : ((Int | Int) | Str) => Str;
 constGo := _ -> (key | g) |-> g;
 
-constLine : (Int | Str) => Str;
-constLine := _ -> (key | g) |-> <g, " = ", (key / 256) -> showInt, "*256 + ", (key mod 256) -> showInt> -> concat;
+(* 構成子の名前を宣言する 1 行: Red = Ctor{5, 1}(Go の定数は構造体にできないので var) *)
+constLine : ((Int | Int) | Str) => Str;
+constLine := _ -> (key | g) |-> <g, " = ", key -> ctorLit> -> concat;
 
 (* Core のプログラムを Go に。ctors は (和の番号 | タグ | 名前) の表で、定数の名前と、main の値を書き出すときの名前に使う。
    sigs は (名前 | 型を書いた文字列) の表で、あれば関数の上にコメントで書く *)
@@ -957,8 +962,8 @@ goProgram ctors sigs gs := gs -> flatten -> keepItems -> map optItem -> ks |->
   fns -> keep valueFn? -> values |-> fns -> keep funcFn? -> funcs |->
   <"// ---- ここから sara2go が書いたもの(gen.sara)----">
     ++ ("main" -> in (fns -> map fnName)? -> { Up |-> <"const hasMain = true"> ; Down |-> <"const hasMain = false", "var mainValue any"> })
-    ++ { (constNames = <>)? -> <> ; else -> <"", "const ("> ++ (constNames -> map constLine) ++ <")"> }
+    ++ { (constNames = <>)? -> <> ; else -> <"", "var ("> ++ (constNames -> map constLine) ++ <")"> }
     ++ (values -> map (fn [ f |-> (sigComment sigs (f -> fnName)) ++ <<"var ", globalGo cx (f -> fnName), " any"> -> concat> ]) -> joinAll)
-    ++ <"var ctorNames = map[int]string{"> ++ (usedCtors -> map ctorLine) ++ <"}", "">
+    ++ <"var ctorNames = map[Ctor]string{"> ++ (usedCtors -> zip constNames -> map ctorLine) ++ <"}", "">
     ++ (funcs -> map (funcLines sigs cx) -> joinAll)
     ++ <"func defineAll() {"> ++ (values -> map (valueLines cx) -> joinAll) ++ <"}"> -> unlines;
