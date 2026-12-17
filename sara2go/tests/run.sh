@@ -35,6 +35,7 @@ check() {
     if [ -n "$pinned" ] && [ "$pinned" != "$(cat "$TMP/want.out")" ]; then
       echo "FAIL $name: isara の出力が 1 行目の (* 出力: … *) と違います"
       echo "   期待: $pinned"; echo "   実際: $(cat "$TMP/want.out")"
+      [ -s "$TMP/want.err" ] && echo "   標準エラー出力: $(head -n 3 "$TMP/want.err")"
       bad=$((bad+1)); return
     fi
   fi

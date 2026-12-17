@@ -187,13 +187,13 @@ cxSelf := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> sf };
 cxCtors : Cx => (((Int | Int) | Str)* | (Int | Int)*);
 cxCtors := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> ct };
 
-(* 構成子(和の番号とタグ)の Go の式: 名前があればそれ、なければ Ctor{和の番号, タグ} *)
-keyExpr : Cx => Int => Int => Str;
-keyExpr cx s t := cx -> cxCtors -> (names | sizes) |-> names -> lookup? (s | t) -> { Up(n) |-> n ; Down |-> (s | t) -> ctorLit };
-
 (* Ctor{和の番号, タグ}。和の番号もタグも、いくつでもよい(重ならない) *)
 ctorLit : (Int | Int) => Str;
 ctorLit := _ -> (s | t) |-> <"Ctor{", s -> showInt, ", ", t -> showInt, "}"> -> concat;
+
+(* 構成子(和の番号とタグ)の Go の式: 名前があればそれ、なければ Ctor{和の番号, タグ} *)
+keyExpr : Cx => Int => Int => Str;
+keyExpr cx s t := cx -> cxCtors -> (names | sizes) |-> names -> lookup? (s | t) -> { Up(n) |-> n ; Down |-> (s | t) -> ctorLit };
 
 withSelf : (Str | Str*)* => Cx => Cx;
 withSelf sf2 := _ -> { Cx(gs | ls | fx | th | lf | sf | ct) |-> (gs | ls | fx | th | lf | sf2 | ct) -> Cx.Cx };
