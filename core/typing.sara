@@ -1032,7 +1032,7 @@ ctorBody? := _ -> te |-> te -> {
 aliasesFrom : (Decl Span)* => Alias*;
 rec aliasesFrom := _ -> (:)? -> {
   Up(d | rest) |-> rest -> aliasesFrom -> as |-> d -> {
-    DType(n | ps | body) |-> body -> ctorBody? -> { Up |-> as ; Down |-> (n | ps | body) -> Alias.Alias -> consTo as } ;
+    DType(n | ps | body | at) |-> body -> ctorBody? -> { Up |-> as ; Down |-> (n | ps | body) -> Alias.Alias -> consTo as } ;
     else |-> as
   } ;
   Down |-> <>
@@ -1048,7 +1048,7 @@ rec tryCtorsOfType cx s t sn res := _ -> (:)? -> {
 sumNames : (Decl Span)* => Str*;
 rec sumNames := _ -> (:)? -> {
   Up(d | rest) |-> d -> {
-    DType(n | ps | body) |-> body -> ctorBody? -> { Up |-> (n | rest -> sumNames) -> (:) ; Down |-> rest -> sumNames } ;
+    DType(n | ps | body | at) |-> body -> ctorBody? -> { Up |-> (n | rest -> sumNames) -> (:) ; Down |-> rest -> sumNames } ;
     else |-> rest -> sumNames
   } ;
   Down |-> <>
@@ -1058,13 +1058,13 @@ rec sumNames := _ -> (:)? -> {
 tryCtorsFrom : Alias* => Str* => Int => (Decl Span)* => u'Ctor* +| d'TypeErr;
 rec tryCtorsFrom als sums s := _ -> (:)? -> {
   Up(d | rest) |-> d -> {
-    DType(n | ps | body) |-> body -> ctorBody? -> {
+    DType(n | ps | body | at) |-> body -> ctorBody? -> {
       Up |-> (ps | als | sums) -> TyCx.TyCx -> cx |-> ps -> map Ty.TGen -> tryNamed cx n -> {
         Up(res) |-> body -> { TySum(xs) |-> xs ; else |-> <> } -> tryCtorsOfType cx s 1 n res -> {
           Up(cs) |-> rest -> tryCtorsFrom als sums (s + 1) ->? fn [ more |-> (cs ++ more) ] ;
-          Down(m) |-> f"type {n}: {m}" -> errAt 0
+          Down(m) |-> f"type {n}: {m}" -> errAt at
         } ;
-        Down(m) |-> f"type {n}: {m}" -> errAt 0
+        Down(m) |-> f"type {n}: {m}" -> errAt at
       } ;
       Down |-> rest -> tryCtorsFrom als sums s
     } ;

@@ -272,21 +272,28 @@ ctorNamesOf := _ -> {
   else |-> <>
 };
 
-(* 型の宣言。構成子は、同じ型の中と別名とは重ならない(別の型となら同じ名前でよい) *)
-rec tryCtorsOk : Seen => Str* => Str* => u'() +| d'SyntaxErr;
-rec tryCtorsOk s mine := _ -> (:)? -> {
+(* 型の宣言。構成子は、同じ型の中と別名とは重ならない(別の型となら同じ名前でよい)。
+   和は 255 個まで、1 つの和の構成子も 255 個まで(cotta の stage0 と同じ。和の番号とタグを 1 バイトに持つ実装があるため) *)
+rec tryCtorsOk : Seen => Int => Str* => Str* => u'() +| d'SyntaxErr;
+rec tryCtorsOk s at mine := _ -> (:)? -> {
   Up(c | rest) |-> c -> any <in mine?, in (s -> seenNicks)?>? -> {
-    Up |-> f"{c} は定義済みの構成子です" -> oops 0 ;
-    Down |-> rest -> tryCtorsOk s (c -> consTo mine)
+    Up |-> f"{c} は定義済みの構成子です" -> oops at ;
+    Down |-> rest -> tryCtorsOk s at (c -> consTo mine)
   } ;
   Down |-> () -> inU
 };
 
-tryTidyType : Str => TypeExpr => Seen => u'Seen +| d'SyntaxErr;
-tryTidyType n body := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
+tryTidyType : Str => TypeExpr => Int => Seen => u'Seen +| d'SyntaxErr;
+tryTidyType n body at := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
   Up(c | more) |-> n -> in (s -> seenSums)? -> {
-    Up |-> f"{n} は定義済みの型です" -> oops 0 ;
-    Down |-> cs -> tryCtorsOk s <> ->? fn [ s -> addSum n -> addCtors cs ]
+    Up |-> f"{n} は定義済みの型です" -> oops at ;
+    Down |-> {
+      ((cs -> length) > 255)? -> "構成子が多すぎます(1つの和に 255 まで)" -> oops at ;
+      else -> {
+        ((s -> seenSums -> length) > 254)? -> "和が多すぎます(255 まで)" -> oops at ;
+        else -> cs -> tryCtorsOk s at <> ->? fn [ s -> addSum n -> addCtors cs ]
+      }
+    }
   } ;
   Down |-> s -> inU
 };
@@ -349,7 +356,7 @@ withDecl d := _ ->? fn [ s2 |-> (s2 | d) ];
 (* 宣言 1 つ。定義は、終わりの ? を見分けた本体にかえる *)
 tryTidyDecl : Seen => Decl Span => u'(Seen | Decl Span) +| d'SyntaxErr;
 tryTidyDecl s := _ -> d |-> d -> {
-  DType(n | ps | body) |-> s -> tryTidyType n body -> withDecl d ;
+  DType(n | ps | body | at) |-> s -> tryTidyType n body at -> withDecl d ;
   DDef(n | r | ps | body) |-> s -> tryTidyDef n r ps body ->? fn [ (s2 | b2) |-> (s2 | (n | r | ps | b2) -> Decl.DDef) ] ;
   DRecGroup(ms) |-> s -> tryGroupDecl ms -> withDecl d ;
   else |-> (s | d) -> inU

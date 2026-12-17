@@ -164,7 +164,7 @@ writeDecl := _ -> {
   DSig(n | t) |-> <n, " : ", t -> writeType, ";"> -> concat ;
   DRecGroup(ns) |-> "" ;
   DDef(n | r | ps | b) |-> <r -> { Recursive |-> "rec " ; NotRecursive |-> "" }, <n> ++ ps -> join " ", " := ", b -> writeExpr, ";"> -> concat ;
-  DType(n | ps | t) |-> <"type ", <n> ++ ps -> join " ", " := ", t -> writeType, ";"> -> concat
+  DType(n | ps | t | at) |-> <"type ", <n> ++ ps -> join " ", " := ", t -> writeType, ";"> -> concat
 };
 
 (* 宣言を 1 つずつ行にする。rec a : 型 and b : 型; は、DRecGroup とその後の DSig をまとめて 1 行にする *)

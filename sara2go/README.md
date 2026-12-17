@@ -38,7 +38,7 @@ sara にはファイルの入出力がないので、`sara2go.sh` が、標準(`
 | Int / Str / Char | `int64` / `string` / `Char` |
 | 束 `( a \| b )` | `Tuple`(`[]any`。`()` は長さ 0) |
 | リスト | `*cons`(つなぎ目。`nil` が空。不変なので共有してよい) |
-| 和の値 | `Inject{和の番号, タグ, 中身}`(`inj(Up, x)` と書く。構成子は `const Up = 1*256 + 1`) |
+| 和の値 | `Inject{和の番号, タグ, 中身}`(`inj(Up, x)` と書く。構成子は `const Up = 1*256 + 1`。1 つの和の構成子は 255 個まで、というフロントエンドの制限があるので、重ならない) |
 | 関数 | 引数が 1〜4 個の大域の関数は、Go の `func f(a, b any) any`。値として使うときは `curry2(f)`。それ以外は `Fun`(`func(any) any`) |
 
 - 整数のあふれ、0 で割る、ユークリッドの割り算、関数の比較、`main` の値の表示と実行時エラーの文面は、cotta の `core.ml` と同じです。
@@ -108,6 +108,8 @@ func sumList(v any) any {
 
 ## 差分テスト
 
+GitHub Actions(`.github/workflows/test.yml`)でも、`tests/run.sh` のあとに、このテストを全部流します。
+
 ```bash
 COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 済みの cotta が要る(CORPUS=0 で cotta のテストを飛ばす: 30 秒ほど)
 ```
@@ -120,7 +122,7 @@ COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 
 - `runtime.go` が定義する名前が、`gen.sara` の `reservedNames` に全部あること(生成した名前とかぶらないため)。
 - cotta の `sara2c/tests/*.sara`(隣にあれば)。大きな `core_eval.sara`(sara で書いた Core の評価器、606 行)と、`core_check.sara`(core の印つき)も含みます。
 
-2026-12-16 の時点で、78 項目すべて成功でした(cotta の 57 本、自前の 11 本、ゴールデン 2 本、コンパイルエラー 5 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
+2026-12-17 の時点で、80 項目すべて成功でした(cotta の 57 本、自前の 11 本、ゴールデン 2 本(それぞれ 2 項目)、コンパイルエラー 7 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
 生成した Go は、isara と比べた 69 本すべてで `go vet` の警告がありませんでした。
 
 ## できないこと、まだないもの

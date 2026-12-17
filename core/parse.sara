@@ -632,7 +632,7 @@ tryVariants : Cursor => u'(TypeExpr | Cursor) +| d'ParseErr;
 tryVariants := _ -> trySepBy "+|" tryVariant ->? fn [ (vs | st) |-> (vs -> TypeExpr.TySum | st) ];
 
 tryTypeDecl : Cursor => u'((Decl Span)* | Cursor) +| d'ParseErr;
-tryTypeDecl := _ -> advance -> tryName ->? try (fn [ (n | st) |-> st -> names -> (ps | st2) |-> st2 -> tryExpect ":=" ->? try (fn [ st3 |-> st3 -> symAt 0 "("? -> { Up |-> st3 -> tryTypeExpr ; Down |-> st3 -> tryVariants } ->? fn [ (t | st4) |-> (<(n | ps | t) -> Decl.DType> | st4) ] ]) ]);
+tryTypeDecl := _ -> st0 |-> st0 -> currentStart -> at |-> st0 -> advance -> tryName ->? try (fn [ (n | st) |-> st -> names -> (ps | st2) |-> st2 -> tryExpect ":=" ->? try (fn [ st3 |-> st3 -> symAt 0 "("? -> { Up |-> st3 -> tryTypeExpr ; Down |-> st3 -> tryVariants } ->? fn [ (t | st4) |-> (<(n | ps | t | at) -> Decl.DType> | st4) ] ]) ]);
 
 trySigDecls : Recursion => Cursor => u'((Decl Span)* | Cursor) +| d'ParseErr;
 trySigDecls r := _ -> st |-> st -> currentStart -> a |-> st -> trySigs ->? try (fn [ (ss | st2) |-> r -> {
