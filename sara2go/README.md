@@ -122,7 +122,7 @@ COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 
 - `runtime.go` が定義する名前が、`gen.sara` の `reservedNames` に全部あること(生成した名前とかぶらないため)。
 - cotta の `sara2c/tests/*.sara`(隣にあれば)。大きな `core_eval.sara`(sara で書いた Core の評価器、606 行)と、`core_check.sara`(core の印つき)も含みます。
 
-2026-12-16 の時点で、78 項目すべて成功でした(cotta の 57 本、自前の 11 本、ゴールデン 2 本、コンパイルエラー 5 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
+2026-12-17 の時点で、80 項目すべて成功でした(cotta の 57 本、自前の 11 本、ゴールデン 2 本(それぞれ 2 項目)、コンパイルエラー 7 本、予約名の検査)。`utf8.sara` だけは飛ばしています(次の節)。
 生成した Go は、isara と比べた 69 本すべてで `go vet` の警告がありませんでした。
 
 ## できないこと、まだないもの
