@@ -272,7 +272,8 @@ ctorNamesOf := _ -> {
   else |-> <>
 };
 
-(* 型の宣言。構成子は、同じ型の中と別名とは重ならない(別の型となら同じ名前でよい) *)
+(* 型の宣言。構成子は、同じ型の中と別名とは重ならない(別の型となら同じ名前でよい)。
+   和は 255 個まで、1 つの和の構成子も 255 個まで(cotta の stage0 と同じ。和の番号とタグを 1 バイトに持つ実装があるため) *)
 rec tryCtorsOk : Seen => Str* => Str* => u'() +| d'SyntaxErr;
 rec tryCtorsOk s mine := _ -> (:)? -> {
   Up(c | rest) |-> c -> any <in mine?, in (s -> seenNicks)?>? -> {
@@ -286,7 +287,13 @@ tryTidyType : Str => TypeExpr => Seen => u'Seen +| d'SyntaxErr;
 tryTidyType n body := _ -> s |-> body -> ctorNamesOf -> cs |-> cs -> (:)? -> {
   Up(c | more) |-> n -> in (s -> seenSums)? -> {
     Up |-> f"{n} は定義済みの型です" -> oops 0 ;
-    Down |-> cs -> tryCtorsOk s <> ->? fn [ s -> addSum n -> addCtors cs ]
+    Down |-> {
+      ((cs -> length) > 255)? -> "構成子が多すぎます(1つの和に 255 まで)" -> oops 0 ;
+      else -> {
+        ((s -> seenSums -> length) > 254)? -> "和が多すぎます(255 まで)" -> oops 0 ;
+        else -> cs -> tryCtorsOk s <> ->? fn [ s -> addSum n -> addCtors cs ]
+      }
+    }
   } ;
   Down |-> s -> inU
 };
