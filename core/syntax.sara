@@ -59,7 +59,7 @@ type Decl Ann :=
   +| DSig ( name: Str | ty: TypeExpr )
   +| DDef ( name: Str | recursion: Recursion | params: Str* | body: Expr Ann )
   +| DRecGroup Str*                                  (* rec a : 型 and b : 型; の仲間(rec a : 型; なら 1 人)。仲間の DSig の前に置く *)
-  +| DType ( name: Str | params: Str* | body: TypeExpr );
+  +| DType ( name: Str | params: Str* | body: TypeExpr | at: Int );   (* at は type のソースのバイトの位置(エラーの行に使う) *)
 
 (* 読めなかったところ: 文面と、ソースのバイトの位置 *)
 type ParseErr := ParseErr (Str | Int);
