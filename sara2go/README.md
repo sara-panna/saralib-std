@@ -108,6 +108,8 @@ func sumList(v any) any {
 
 ## 差分テスト
 
+GitHub Actions(`.github/workflows/test.yml`)でも、`tests/run.sh` のあとに、このテストを全部流します。
+
 ```bash
 COTTA=../cotta sh sara2go/tests/run.sh      # 2 分ほど。go と、dune build 済みの cotta が要る(CORPUS=0 で cotta のテストを飛ばす: 30 秒ほど)
 ```

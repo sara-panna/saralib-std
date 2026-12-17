@@ -1,6 +1,7 @@
 name: test
 
 # saralib-std のテスト(tests/run.sh)を、cotta の isara と sara2c で走らせる。
+# そのあと sara2go のテスト(sara2go/tests/run.sh)を、isara と Go で走らせる(cotta の sara2c/tests も流す)。
 # cotta が private のときは、cotta を読めるトークンを COTTA_TOKEN という secret に入れておく。
 
 on:
@@ -42,3 +43,13 @@ jobs:
       - name: run tests
         working-directory: saralib-std
         run: COTTA="$GITHUB_WORKSPACE/cotta" sh tests/run.sh
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: run sara2go tests
+        if: ${{ !cancelled() }}
+        working-directory: saralib-std
+        run: COTTA="$GITHUB_WORKSPACE/cotta" sh sara2go/tests/run.sh
