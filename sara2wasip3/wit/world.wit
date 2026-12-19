@@ -1,0 +1,10 @@
+// sara2wasip3 が作るコンポーネントの world。sara のプログラムは、WASI 0.3 のコマンド(wasi:cli/run)として動く。
+// main の値の表示は stdout に、実行時エラーは stderr に書き、エラーのときは exit で終了コード 1 にする。
+package sara:program@0.1.0;
+
+world program {
+  import wasi:cli/stdout@0.3.0;
+  import wasi:cli/stderr@0.3.0;
+  import wasi:cli/exit@0.3.0;
+  export wasi:cli/run@0.3.0;
+}

@@ -11,6 +11,7 @@ saralib-std/
   core/         Core という言語の定義と検証(Racket の syntax/ や compiler/ にあたる)。check.sara は型の検査の正本
   eval/         Core を実行するもの(core eval)の正本
   sara2go/      sara を Go に変換するもの(sara2go)。Core から Go を書く gen.sara と、Go のランタイム、isara との差分テスト
+  sara2wasip3/  sara を WebAssembly のコンポーネント(WASI 0.3)に変換するもの。Core から WAT を書く gen.sara と、runtime.wat、isara との差分テスト
 ```
 
 ## 二種類の矢印
