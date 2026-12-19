@@ -1160,7 +1160,7 @@ tryTypeCheckAll := _ -> ds |-> ds -> aliasesFrom -> als |-> ds -> sumNames -> su
 tryParamsOk : (Decl Span)* => u'() +| d'TypeErr;
 rec tryParamsOk := _ -> (:)? -> {
   Up(d | rest) |-> d -> {
-    DType(n | ps | body) |-> ps -> drop tyVarName? -> (:)? -> {
+    DType(n | ps | body | at) |-> ps -> drop tyVarName? -> (:)? -> {
       Up(b | more) |-> f"type {n}: 引数 {b} は型変数なので、大文字 1 字か、大文字 1 字と数字 1 字で書きます(T や T1)" -> errAt 0 ;
       Down |-> rest -> tryParamsOk
     } ;
