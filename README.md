@@ -51,3 +51,15 @@ Notes in Japanese: [docs/index.md](docs/index.md) (ready for GitHub Pages, not p
 ## Related
 
 [sara-notation](https://github.com/sara-panna/sara-notation) · [sara-lang](https://github.com/sara-panna/sara-lang) · [cotta](https://github.com/sara-panna/cotta)
+
+## License / ライセンス
+
+[BlueOak-1.0.0](LICENSE) © NyanRus
+
+When you share what you made with sara, including these two lines is enough:
+sara で作ったものを配るときは、この2行を添えれば大丈夫です。
+
+```
+sara-panna/cotta & saralib-std : BlueOak-1.0.0
+https://blueoakcouncil.org/license/1.0.0
+```
