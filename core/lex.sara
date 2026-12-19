@@ -105,8 +105,6 @@ symbolAt? := _ -> s |-> symbols -> find (symHit s?)?;
 (* ---- 数 ----
    くっついた英数字と _ を最後まで読んでから、形で意味を決める: 42、1_000_000、0xFF、0b1010、0o755 *)
 
-maxInt := 9223372036854775807;
-
 (* 1 字の値(36 進まで)。数字でも英字でもなければ Down *)
 (* 値を持つ字の区間: (最初の字 | 最後の字 | 最初の字の値) *)
 digitRanges : (Char | Char | Int)*;
@@ -118,7 +116,7 @@ digitIn? c := _ -> (lo | hi | v) |-> c -> charIn lo hi? -> { Up |-> v + (c -> st
 digitValue? : Char => u'Int +| d'();
 digitValue? := _ -> c |-> digitRanges -> find (digitIn c?)?;
 
-(* 1 字ずつ足す。_ は飛ばす。base に合わない字やあふれは Down *)
+(* 1 字ずつ足す。_ は飛ばす。base に合わない字は Down。Int には上限がないので、長い数字の列も読める *)
 addDigit : Int => (Char | u'Int +| d'()) => u'Int +| d'();
 addDigit base := _ -> (c | acc) |-> acc -> {
   Down |-> () -> inD ;
@@ -127,7 +125,7 @@ addDigit base := _ -> (c | acc) |-> acc -> {
     Down |-> c -> digitValue? -> {
       Down |-> () -> inD ;
       Up(d) |-> {
-        (d < base)? -> { (v > (maxInt - d) / base)? -> () -> inD ; else -> v * base + d -> inU } ;
+        (d < base)? -> v * base + d -> inU ;
         else -> () -> inD
       }
     }

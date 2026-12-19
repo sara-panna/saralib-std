@@ -13,7 +13,7 @@
      結果を返す位置では、if の後ろの else を書かず、続きを下に書く。
    - 束は、作らずにその場で開く(a, b := open2(x))。リストは、h, t, ok := unconsPair(xs)。
 
-   値は Go の any(Int は int64、Str は string、Char は Char、束は Tuple、リストは *cons、和の値は Inject、関数は Fun)。
+   値は Go の any(Int は int64 で、int64 に入らない数だけ *big.Int、Str は string、Char は Char、束は Tuple、リストは *cons、和の値は Inject、関数は Fun)。
    結果の行き先 Dest は 2 つ: 関数の値として返す(ToRet。末尾の位置)か、変数に入れる(ToVar)。
    ToRet の位置の呼び出しは return tailcall(f, a)(呼ばずに印を返す)で、末尾再帰が Go のスタックを積まない。 *)
 
@@ -71,8 +71,13 @@ goChar := _ -> ch |-> ch -> codePoint -> c |-> {
 goQuote : Str => Str;
 goQuote := _ -> scalars -> map goChar -> parts |-> <"\"", parts -> concat, "\""> -> concat;
 
+(* Int には上限がない(2026-12-19)。int64 に入らない定数は、10 進の文字列から *big.Int を作る *)
 intLit : Int => Str;
-intLit n := <"int64(", n -> showInt, ")"> -> concat;
+intLit n := {
+  (n > 9223372036854775807)? -> <"bigLit(\"", n -> showInt, "\")"> -> concat ;
+  (n < 0 - 9223372036854775807 - 1)? -> <"bigLit(\"", n -> showInt, "\")"> -> concat ;
+  else -> <"int64(", n -> showInt, ")"> -> concat
+};
 
 charLit : Int => Str;
 charLit k := <"Char(", k -> showInt, ")"> -> concat;
@@ -102,7 +107,7 @@ mangle := _ -> scalars -> mangleChars -> concat;
 
 (* Go の予約語、定義済みの名前、runtime.go が定義する名前、生成した Go が使う名前 *)
 reservedNames : Str*;
-reservedNames := <"Char", "Fun", "Inject", "Tuple", "add", "any", "append", "apply", "asInject", "badTest", "bool", "break", "byte", "call", "cap", "case", "chan", "clear", "close", "codePointOf", "comparable", "complex", "complex128", "complex64", "concatList", "cons", "consOnto", "const", "continue", "copy", "ctorName", "curry2", "curry3", "curry4", "debug", "default", "defer", "delete", "depth", "div", "divmod", "else", "enter", "equal", "error", "fail", "fallthrough", "false", "float32", "float64", "fmt", "for", "func", "go", "got", "goto", "hits", "if", "imag", "import", "inj", "int", "int16", "int32", "int64", "int8", "interface", "ints", "iota", "leave", "len", "lenBytesOf", "lessThan", "listLen", "main", "mainValue", "make", "map", "math", "max", "maxDepth", "min", "mkList", "mod", "mul", "new", "nil", "ok", "open1", "open2", "open3", "open4", "openTuple", "os", "overflow", "package", "panic", "payload", "pending", "print", "println", "proj", "quote", "quoteChar", "range", "real", "recover", "return", "rtError", "run", "rune", "select", "show", "strconv", "string", "strings", "struct", "sub", "sw", "switch", "tail1", "tail2", "tail3", "tail4", "tailSig", "tailcall", "testEq", "testFromCodePoint", "testLt", "testSliceSpan", "testUncons", "testUnconsScalar", "toStrOf", "true", "type", "uint", "uint16", "uint32", "uint64", "uint8", "uintptr", "unconsPair", "unconsScalarPair", "unit", "utf8", "var", "which", "ctorNames", "defineAll", "hasMain">;
+reservedNames := <"Char", "Fun", "Inject", "Tuple", "add", "any", "append", "apply", "asInject", "badTest", "big", "bigLit", "bool", "break", "byte", "call", "cap", "case", "chan", "clear", "close", "codePointOf", "comparable", "complex", "complex128", "complex64", "concatList", "cons", "consOnto", "const", "continue", "copy", "ctorName", "curry2", "curry3", "curry4", "debug", "default", "defer", "delete", "depth", "div", "divmod", "else", "enter", "equal", "error", "fail", "fallthrough", "false", "float32", "float64", "fmt", "for", "func", "go", "got", "goto", "hits", "if", "imag", "import", "inj", "int", "int16", "int32", "int64", "int8", "interface", "ints", "iota", "isInt", "leave", "len", "lenBytesOf", "lessThan", "listLen", "main", "mainValue", "make", "map", "math", "max", "maxDepth", "min", "mkList", "mod", "mul", "new", "nil", "normBig", "ok", "open1", "open2", "open3", "open4", "openTuple", "os", "overflow", "package", "panic", "payload", "pending", "print", "println", "proj", "quote", "quoteChar", "range", "real", "recover", "return", "rtError", "run", "rune", "select", "show", "strconv", "string", "strings", "struct", "sub", "sw", "switch", "tail1", "tail2", "tail3", "tail4", "tailSig", "tailcall", "testEq", "testFromCodePoint", "testLt", "testSliceSpan", "testUncons", "testUnconsScalar", "toBig", "toStrOf", "true", "type", "uint", "uint16", "uint32", "uint64", "uint8", "uintptr", "unconsPair", "unconsScalarPair", "unit", "utf8", "var", "which", "ctorNames", "defineAll", "hasMain">;
 
 (* t の後ろが、数字と _ だけで、数字で始まって数字で終わる名前(一時変数 t1_2 の形) *)
 rec pathLike : Int => Int* => Int;
