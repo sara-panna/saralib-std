@@ -44,7 +44,7 @@ charTy := ("Char" | <>) -> Ty.TCon;
 unitTy := <> -> Ty.TTup;
 
 (* 数の型は、リテラルの幅が期待型で決まるので、たがいに合うものとして通す *)
-numeric := <"Int", "Float", "Num", "Byte", "I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64">;
+numeric := <"Int", "Float", "Num", "Byte", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64">;
 
 count : A* => Int;
 rec count := _ -> (:)? -> { Up(h | t) |-> (t -> count) + 1 ; Down |-> 0 };

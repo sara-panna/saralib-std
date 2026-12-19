@@ -5,7 +5,7 @@ package main
 
 import (
 	"fmt"
-	"math"
+	"math/big"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -15,7 +15,7 @@ import (
 
 // ---- 値 ----
 //
-//	Int      int64
+//	Int      int64。int64 に入らない数だけ *big.Int(同じ数はいつも同じ形。Int に上限はない、2026-12-19)
 //	Str      string(UTF-8)
 //	Char     Char(Unicode のスカラ値)
 //	束       Tuple(() は長さ 0)
@@ -43,7 +43,6 @@ type rtError string
 
 func fail(msg string) any { panic(rtError(msg)) }
 
-func overflow() { panic(rtError("整数があふれました")) }
 
 // ---- 呼び出し ----
 //
@@ -199,54 +198,98 @@ func asInject(v any) Inject {
 
 // ---- 演算 ----
 
-func ints(op string, a, b any) (int64, int64) {
-	x, ok1 := a.(int64)
-	y, ok2 := b.(int64)
-	if !ok1 || !ok2 {
+// Int は int64 か *big.Int。どちらでもなければ、演算の引数が合わない
+func isInt(v any) bool {
+	switch v.(type) {
+	case int64, *big.Int:
+		return true
+	}
+	return false
+}
+
+func toBig(v any) *big.Int {
+	if x, ok := v.(int64); ok {
+		return big.NewInt(x)
+	}
+	return v.(*big.Int)
+}
+
+// int64 に入るなら int64 に戻す
+func normBig(z *big.Int) any {
+	if z.IsInt64() {
+		return z.Int64()
+	}
+	return z
+}
+
+// int64 に入らない定数(生成した Go が使う)
+func bigLit(s string) any {
+	z, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		fail("読めない数です: " + s)
+	}
+	return normBig(z)
+}
+
+func ints(op string, a, b any) (int64, int64, bool) {
+	if !isInt(a) || !isInt(b) {
 		fail("演算の引数が合いません: " + op)
 	}
-	return x, y
+	x, ok1 := a.(int64)
+	y, ok2 := b.(int64)
+	return x, y, ok1 && ok2
 }
 
 func add(a, b any) any {
-	x, y := ints("add", a, b)
-	r := x + y
-	if (x >= 0) == (y >= 0) && (r >= 0) != (x >= 0) {
-		overflow()
+	x, y, small := ints("add", a, b)
+	if small {
+		r := x + y
+		if !((x >= 0) == (y >= 0) && (r >= 0) != (x >= 0)) {
+			return r
+		}
 	}
-	return r
+	return normBig(new(big.Int).Add(toBig(a), toBig(b)))
 }
 
 func sub(a, b any) any {
-	x, y := ints("sub", a, b)
-	r := x - y
-	if (x >= 0) != (y >= 0) && (r >= 0) != (x >= 0) {
-		overflow()
+	x, y, small := ints("sub", a, b)
+	if small {
+		r := x - y
+		if !((x >= 0) != (y >= 0) && (r >= 0) != (x >= 0)) {
+			return r
+		}
 	}
-	return r
+	return normBig(new(big.Int).Sub(toBig(a), toBig(b)))
 }
 
 func mul(a, b any) any {
-	x, y := ints("mul", a, b)
-	r := x * y
-	if (x == -1 && y == math.MinInt64) || (x != 0 && r/x != y) {
-		overflow()
+	x, y, small := ints("mul", a, b)
+	if small && x > -(1<<31) && x < 1<<31 && y > -(1<<31) && y < 1<<31 {
+		return x * y
 	}
-	return r
+	return normBig(new(big.Int).Mul(toBig(a), toBig(b)))
 }
 
-// 割り算は、ユークリッドの割り算: x = y·q + r、0 <= r < |y|。余りはいつも 0 以上
+// 割り算は、ユークリッドの割り算: x = y·q + r、0 <= r < |y|。余りはいつも 0 以上(big.Int の DivMod と同じ)
 func divmod(div bool, a, b any) any {
 	name := "mod"
 	if div {
 		name = "div"
 	}
-	x, y := ints(name, a, b)
-	if y == 0 {
+	x, y, small := ints(name, a, b)
+	if small && y == 0 {
 		fail("0 で割りました")
 	}
-	if div && x == math.MinInt64 && y == -1 {
-		overflow()
+	if !small || (x == -1<<63 && y == -1) {
+		yb := toBig(b)
+		if yb.Sign() == 0 {
+			fail("0 で割りました")
+		}
+		q, m := new(big.Int).DivMod(toBig(a), yb, new(big.Int))
+		if div {
+			return normBig(q)
+		}
+		return normBig(m)
 	}
 	var q, r int64
 	if y == -1 {
@@ -339,6 +382,9 @@ func equal(a, b any) bool {
 		case int64:
 			y, ok := b.(int64)
 			return ok && x == y
+		case *big.Int:
+			y, ok := b.(*big.Int)
+			return ok && x.Cmp(y) == 0
 		case string:
 			y, ok := b.(string)
 			return ok && x == y
@@ -413,11 +459,15 @@ func testEq(a, b any) (any, bool) {
 }
 
 func lessThan(a, b any) bool {
-	switch x := a.(type) {
-	case int64:
-		if y, ok := b.(int64); ok {
+	if isInt(a) && isInt(b) {
+		x, ok1 := a.(int64)
+		y, ok2 := b.(int64)
+		if ok1 && ok2 {
 			return x < y
 		}
+		return toBig(a).Cmp(toBig(b)) < 0
+	}
+	switch x := a.(type) {
 	case string:
 		if y, ok := b.(string); ok {
 			return x < y
@@ -446,12 +496,10 @@ func unconsScalarPair(v any) (any, any, bool) {
 }
 
 func testLt(a, b any) (any, bool) {
-	switch x := a.(type) {
-	case int64:
-		if y, ok := b.(int64); ok {
-			return unit, x < y
-		}
-	case string:
+	if isInt(a) && isInt(b) {
+		return unit, lessThan(a, b)
+	}
+	if x, ok := a.(string); ok {
 		if y, ok := b.(string); ok {
 			return unit, x < y
 		}
@@ -489,10 +537,13 @@ func testSliceSpan(v, span any) (any, bool) {
 	if !ok1 || !ok2 || len(t) != 2 {
 		return badTest("sliceSpan")
 	}
+	if !isInt(t[0]) || !isInt(t[1]) {
+		return badTest("sliceSpan")
+	}
 	a, ok3 := t[0].(int64)
 	b, ok4 := t[1].(int64)
 	if !ok3 || !ok4 {
-		return badTest("sliceSpan")
+		return nil, false // int64 に入らない端は、範囲の外
 	}
 	n := int64(len(s))
 	edge := func(i int64) bool { return i == 0 || i == n || s[i]&0xC0 != 0x80 }
@@ -503,9 +554,12 @@ func testSliceSpan(v, span any) (any, bool) {
 }
 
 func testFromCodePoint(v any) (any, bool) {
+	if !isInt(v) {
+		return badTest("fromCodePoint")
+	}
 	n, ok := v.(int64)
 	if !ok {
-		return badTest("fromCodePoint")
+		return nil, false // int64 に入らない数は範囲の外
 	}
 	if n >= 0 && n <= 0x10FFFF && !(n >= 0xD800 && n <= 0xDFFF) {
 		return Char(n), true
@@ -575,6 +629,8 @@ func show(v any) string {
 	switch x := v.(type) {
 	case int64:
 		return strconv.FormatInt(x, 10)
+	case *big.Int:
+		return x.String()
 	case string:
 		return quote(x)
 	case Char:
