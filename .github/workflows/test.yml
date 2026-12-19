@@ -2,6 +2,7 @@ name: test
 
 # saralib-std のテスト(tests/run.sh)を、cotta の isara と sara2c で走らせる。
 # そのあと sara2go のテスト(sara2go/tests/run.sh)を、isara と Go で走らせる(cotta の sara2c/tests も流す)。
+# 最後に sara2wasip3 のテスト(sara2wasip3/tests/run.sh)を、isara と Wasmtime(WASI 0.3)で走らせる。
 # cotta が private のときは、cotta を読めるトークンを COTTA_TOKEN という secret に入れておく。
 
 on:
@@ -53,3 +54,18 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: saralib-std
         run: COTTA="$GITHUB_WORKSPACE/cotta" sh sara2go/tests/run.sh
+
+      - uses: bytecodealliance/actions/wasm-tools/setup@v1
+        if: ${{ !cancelled() }}
+        with:
+          version: "1.264.0"
+
+      - uses: bytecodealliance/actions/wasmtime/setup@v1
+        if: ${{ !cancelled() }}
+        with:
+          version: "51.0.2"
+
+      - name: run sara2wasip3 tests
+        if: ${{ !cancelled() }}
+        working-directory: saralib-std
+        run: COTTA="$GITHUB_WORKSPACE/cotta" sh sara2wasip3/tests/run.sh

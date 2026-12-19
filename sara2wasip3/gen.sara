@@ -1,0 +1,542 @@
+(* sara2wasip3: Core から WebAssembly のテキスト(WAT)を書き出す。use sara2wasip3.gen; で読む。
+   入力は Core の定義の組の並び(core/types.sara の Group の並び)と、構成子の表。出力は WAT の欄の並び(1 つの Str)。
+
+   書き出すのは、runtime.wat の後ろに続けるぶんだけ(型、WASI の import、ランタイムの関数は runtime.wat が持つ)。
+   sara にはファイルの入出力がないので、"(module" と runtime.wat をつないで 1 つにするのは sara2wasip3.sh がする。
+
+   写し方(値の形は runtime.wat の頭を見る):
+   - 大域の関数(引数が n 個)は、Wasm の関数 $"f"(引数 n 個)。値として使うときは、大域 $"f"(1 引数ずつ受ける閉包)。
+     引数が n 個そろった呼び出しは call $"f"、末尾なら return_call $"f"(Wasm の末尾呼び出し。末尾再帰はスタックを積まない)。
+   - 式の中の関数(CLam)は、閉包にする。コードは別の Wasm の関数 $"f λ場所" に出し、捕まえる局所の名前は配列に入れる。
+   - 関数でない大域の定義は、大域の変数 $"g"。値は $"g init" で作り、$rt.init が上から順に呼ぶ。
+   - 局所の名前は、Wasm の局所 $"x@場所"(場所は、関数の中の木の位置。同じ名前の束縛が重ならない)。
+   - Guard は、腕ごとにテストを呼んで(成り立たなければ null)、2 つ以上成り立てば止まり、成り立った腕に進む。
+   - 名前は、$"…" の形(Wasm のテキストの、引用符つきの名前)で、Core の名前をそのまま書く。ランタイムの名前は $rt.… なので重ならない。
+   - 書く前に、sara2go の optimize(Core から Core への書き換え。意味は変えない)をかける。 *)
+
+use core.types;
+use sara2go.opt;
+
+(* ---- 小さい部品 ---- *)
+
+unlines : Str* => Str;
+unlines := _ -> join "\n";
+
+indent : Str => Str;
+indent := _ -> l |-> <"  ", l> -> concat;
+
+(* lo から hi まで *)
+upTo : Int => Int => Int*;
+rec upTo lo hi := { (lo > hi)? -> <> ; else -> (lo | upTo (lo + 1) hi) -> (:) };
+
+hexDigit : Int => Str;
+hexDigit := _ -> d |-> { (d < 10)? -> 48 + d ; else -> 87 + d } -> fromCodePoint? -> { Up(c) |-> c -> toStr ; Down |-> "?" };
+
+(* 見分けにくい字(制御文字、書く向きを変える字など)。wasm-tools は文字列の中にそのまま書くのを受けつけない *)
+unsafeRanges : (Int | Int)*;
+unsafeRanges := <(0 | 31), (127 | 159), (173 | 173), (8203 | 8207), (8232 | 8238), (8288 | 8297), (65279 | 65279)>;
+
+inRange? : Int => (Int | Int) => u'Int +| d'Int;
+inRange? k := _ -> (lo | hi) |-> { (k < lo)? -> k -> inD ; (k > hi)? -> k -> inD ; else -> k -> inU };
+
+hexOf : Int => Str;
+rec hexOf := _ -> n |-> { (n < 16)? -> n -> hexDigit ; else -> <(n / 16) -> hexOf, n mod 16 -> hexDigit> -> concat };
+
+(* WAT の文字列の中の 1 字。" と \ はエスケープし、見分けにくい字は \u{…} にする *)
+watChar : Char => Str;
+watChar := _ -> ch |-> ch -> codePoint -> k |-> {
+  (k = 34)? -> "\\\"" ;
+  (k = 92)? -> "\\\\" ;
+  else -> unsafeRanges -> keep (inRange? k) -> (:)? -> {
+    Up |-> <"\\u{", k -> hexOf, "}"> -> concat ;
+    Down |-> ch -> toStr
+  }
+};
+
+watString : Str => Str;
+watString := _ -> scalars -> map watChar -> parts |-> <"\"", parts -> concat, "\""> -> concat;
+
+(* $"名前"。Core の名前に " と \ は出ない *)
+ident : Str => Str;
+ident n := <"$\"", n, "\""> -> concat;
+
+(* 木の中の場所。p の k 番目の子 *)
+pathTo : Str => Int => Str;
+pathTo p k := { (p = "")? -> k -> showInt ; else -> <p, "_", k -> showInt> -> concat };
+
+(* 場所 p で束縛した名前 x の、Wasm の局所の名前 *)
+localId : Str => Str => Str;
+localId x p := <x, "@", p> -> concat -> ident;
+
+notBlank? : Str => u'Str +| d'Str;
+notBlank? := _ -> x |-> { (x = "_")? -> x -> inD ; else -> x -> inU };
+
+(* ---- 書き出したもの: 命令の行 | 局所の宣言 | モジュールの欄(持ち上げた関数、データ) ---- *)
+
+type Out := Out (Str* | Str* | Str*);
+
+emptyOut : Out;
+emptyOut := (<> | <> | <>) -> Out.Out;
+
+codeOut : Str* => Out;
+codeOut ls := (ls | <> | <>) -> Out.Out;
+
+outCode : Out => Str*;
+outCode := _ -> { Out(c | l | f) |-> c };
+
+outLocals : Out => Str*;
+outLocals := _ -> { Out(c | l | f) |-> l };
+
+outFields : Out => Str*;
+outFields := _ -> { Out(c | l | f) |-> f };
+
+(* a のあとに b *)
+plus : Out => Out => Out;
+plus a b := a -> { Out(c1 | l1 | f1) |-> b -> { Out(c2 | l2 | f2) |-> (c1 ++ c2 | l1 ++ l2 | f1 ++ f2) -> Out.Out } };
+
+seqStep : (Out | Out) => Out;
+seqStep := _ -> (o | acc) |-> plus acc o;
+
+seqAll : Out* => Out;
+seqAll := _ -> fold_left emptyOut seqStep;
+
+(* 後ろに命令の行を足す *)
+thenLines : Str* => Out => Out;
+thenLines ls := _ -> o |-> plus o (ls -> codeOut);
+
+withLocal : Str => Out => Out;
+withLocal decl := _ -> { Out(c | l | f) |-> (c | (decl | l) -> (:) | f) -> Out.Out };
+
+withField : Str => Out => Out;
+withField fd := _ -> { Out(c | l | f) |-> (c | l | (fd | f) -> (:)) -> Out.Out };
+
+addLocal : (Str | Out) => Out;
+addLocal := _ -> (d | o) |-> o -> withLocal d;
+
+addField : (Str | Out) => Out;
+addField := _ -> (fd | o) |-> o -> withField fd;
+
+(* 命令を字下げして、前と後ろに行をつける *)
+wrapCode : Str* => Str* => Out => Out;
+wrapCode pre post := _ -> { Out(c | l | f) |-> (pre ++ (c -> map indent) ++ post | l | f) -> Out.Out };
+
+eqrefLocal : Str => Str;
+eqrefLocal i := <"(local ", i, " eqref)"> -> concat;
+
+(* スタックの上の条件(i32)で、then か else に進む。どちらも eqref を 1 つ残す *)
+ifOut : Out => Out => Out;
+ifOut th el := plus (th -> wrapCode <"(if (result eqref)", "  (then"> <"  )">) (el -> wrapCode <"  (else"> <"  ))">);
+
+(* ---- 見える名前 ---- *)
+
+(* 大域(Core の名前 | (引数の数 | rec の組の番号))、局所(Core の名前 | Wasm の局所の名前。新しいものが先)、
+   いま書いている関数の名前(持ち上げた関数やデータの名前に使う)、その rec の組の番号(なければ 0) *)
+type Cx := Cx ((Str | (Int | Int))* | (Str | Str)* | Str | Int);
+
+cxGlobals : Cx => (Str | (Int | Int))*;
+cxGlobals := _ -> { Cx(gs | ls | fname | gid) |-> gs };
+
+cxLocals : Cx => (Str | Str)*;
+cxLocals := _ -> { Cx(gs | ls | fname | gid) |-> ls };
+
+cxName : Cx => Str;
+cxName := _ -> { Cx(gs | ls | fname | gid) |-> fname };
+
+cxGid : Cx => Int;
+cxGid := _ -> { Cx(gs | ls | fname | gid) |-> gid };
+
+bindLocal : Str => Str => Cx => Cx;
+bindLocal x i := _ -> { Cx(gs | ls | fname | gid) |-> (gs | ((x | i) | ls) -> (:) | fname | gid) -> Cx.Cx };
+
+(* 名前 x(_ でなければ)を、場所 p の局所に結びつける *)
+bindAt : Str => Cx => Str => Cx;
+bindAt p cx x := { (x = "_")? -> cx ; else -> cx -> bindLocal x (localId x p) };
+
+bindStep : Str => (Str | Cx) => Cx;
+bindStep p := _ -> (x | cx) |-> bindAt p cx x;
+
+bindAllAt : Str => Str* => Cx => Cx;
+bindAllAt p xs cx := xs -> fold_left cx (bindStep p);
+
+varRef : Cx => Str => Str;
+varRef cx x := cx -> cxLocals -> lookup? x -> {
+  Up(i) |-> <"local.get ", i> -> concat ;
+  Down |-> cx -> cxGlobals -> lookup? x -> {
+    Up |-> <"global.get ", x -> ident> -> concat ;
+    Down |-> "unreachable"
+  }
+};
+
+isLocal? : Cx => Str => u'Str +| d'Str;
+isLocal? cx := _ -> x |-> cx -> cxLocals -> lookup? x -> { Up |-> x -> inU ; Down |-> x -> inD };
+
+(* x が大域の関数なら (引数の数 | rec の組の番号) *)
+directInfo : Cx => Str => u'(Int | Int) +| d'();
+directInfo cx x := cx -> cxLocals -> lookup? x -> {
+  Up |-> () -> inD ;
+  Down |-> cx -> cxGlobals -> lookup? x -> {
+    Up(info) |-> info -> (n | g) |-> { (n = 0)? -> () -> inD ; else -> (n | g) -> inU } ;
+    Down |-> () -> inD
+  }
+};
+
+(* ---- 演算とテスト ---- *)
+
+primFn : Prim => Str;
+primFn := _ -> {
+  Add |-> "$rt.add" ; Sub |-> "$rt.sub" ; Mul |-> "$rt.mul" ; Div |-> "$rt.div" ; Mod |-> "$rt.mod" ;
+  Cons |-> "$rt.cons" ; Concat |-> "$rt.concat" ; CodePoint |-> "$rt.codePoint" ; LenBytes |-> "$rt.lenBytes" ; ToStr |-> "$rt.toStr"
+};
+
+testFn : Test => Str;
+testFn := _ -> {
+  Eq |-> "$rt.t_eq" ; Lt |-> "$rt.t_lt" ; Uncons |-> "$rt.t_uncons" ; UnconsScalar |-> "$rt.t_uncons_scalar" ;
+  SliceSpan |-> "$rt.t_slice_span" ; FromCodePoint |-> "$rt.t_from_cp"
+};
+
+(* ---- 解析 ---- *)
+
+(* f a1 a2 … の、f と、引数の並び *)
+spine : Core => (Core | Core*);
+rec spine := _ -> c |-> c -> { CApp(f | a) |-> f -> spine -> (h | args) |-> (h | args ++ <a>) ; else |-> (c | <>) };
+
+(* 先頭の関数の引数を全部外す: (引数の名前 | 本体) *)
+peel : Core => (Str* | Core);
+rec peel := _ -> c |-> c -> { CLam(x | b) |-> b -> peel -> (xs | body) |-> ((x | xs) -> (:) | body) ; else |-> (<> | c) };
+
+(* 同じ (和の番号 | タグ) の枝は、最初の 1 つだけ *)
+dedupArms : (Int | Int)* => Arm* => Arm*;
+rec dedupArms seen := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | t | b | body) |-> (s | t) -> in seen? -> {
+    Up |-> rest -> dedupArms seen ;
+    Down |-> (a | rest -> dedupArms (((s | t) | seen) -> (:))) -> (:)
+  } } ;
+  Down |-> <>
+};
+
+(* 式の中に書かれた名前(局所の名前と同じ名前も含む、多めの見積もり) *)
+rec refs : Core => Str*
+and refsAll : Core* => Str*
+and refsArms : Arm* => Str*
+and refsGuards : GArm* => Str*
+and refsFall : Fallback => Str*;
+
+refs := _ -> {
+  CVar(x) |-> <x> ;
+  CLet(x | v | k) |-> (v -> refs) ++ (k -> refs) ;
+  CApp(f | a) |-> (f -> refs) ++ (a -> refs) ;
+  CTuple(xs) |-> xs -> refsAll ;
+  CList(xs) |-> xs -> refsAll ;
+  CInject(s | t | e) |-> e -> refs ;
+  CSwitch(e | arms | fb) |-> (e -> refs) ++ (arms -> refsArms) ++ (fb -> refsFall) ;
+  CProj(i | e) |-> e -> refs ;
+  COpen(xs | e | k) |-> (e -> refs) ++ (k -> refs) ;
+  CLam(x | b) |-> b -> refs ;
+  CPrim(op | args) |-> args -> refsAll ;
+  CGuard(arms | fb) |-> (arms -> refsGuards) ++ (fb -> refs) ;
+  else |-> <>
+};
+refsAll := _ -> (:)? -> { Up(h | t) |-> (h -> refs) ++ (t -> refsAll) ; Down |-> <> };
+refsArms := _ -> (:)? -> { Up(a | t) |-> a -> { Arm(s | tg | b | body) |-> (body -> refs) ++ (t -> refsArms) } ; Down |-> <> };
+refsGuards := _ -> (:)? -> { Up(a | t) |-> a -> { GArm(te | args | b | body) |-> (args -> refsAll) ++ (body -> refs) ++ (t -> refsGuards) } ; Down |-> <> };
+refsFall := _ -> { Fall(x | b) |-> b -> refs ; Stop |-> <> };
+
+(* ---- 小さな式 ---- *)
+
+intLine : Int => Str;
+intLine n := <"(call $rt.int (i64.const ", n -> showInt, "))"> -> concat;
+
+charLine : Int => Str;
+charLine k := <"(struct.new $Char (i32.const ", k -> showInt, "))"> -> concat;
+
+(* 文字列の定数: データの欄と、配列を作る命令 *)
+strOut : Cx => Str => Str => Out;
+strOut cx p s := <cx -> cxName, " s", p> -> concat -> ident -> d |->
+  <<"(array.new_data $Str ", d, " (i32.const 0) (i32.const ", s -> lenBytes -> showInt, "))"> -> concat> -> codeOut
+    -> withField (<"(data ", d, " ", s -> watString, ")"> -> concat);
+
+(* 束を開く: 一時の局所 u から、j 番目を x に *)
+openPick : Str => Str => (Int | Str) => Str*;
+openPick u p := _ -> (j | x) |-> { (x = "_")? -> <> ;
+  else -> <<"local.get ", u> -> concat, "ref.cast (ref $Tup)", <"i32.const ", (j - 1) -> showInt> -> concat, "array.get $Tup", <"local.set ", localId x p> -> concat> };
+
+openDecl : Str => Str => Str;
+openDecl p x := localId x p -> eqrefLocal;
+
+(* 受けた値(スタックの上)を名前 x の局所に入れる命令と宣言 *)
+bindTop : Str => Str => Out;
+bindTop x p := { (x = "_")? -> <"drop"> -> codeOut ;
+  else -> <<"local.set ", localId x p> -> concat> -> codeOut -> withLocal (localId x p -> eqrefLocal) };
+
+(* 値を作る命令 ls のあと、名前 x(場所 p)で受ける。x が _ なら、何もしない *)
+takeAs : Str => Str => Str* => Out;
+takeAs x p := _ -> ls |-> { (x = "_")? -> emptyOut ; else -> plus (ls -> codeOut) (bindTop x p) };
+
+(* 関数の値の呼び出しを続ける命令: 最後の 1 つが末尾なら return_call *)
+applyLine : Int => Int => Str;
+applyLine t last := { (t = 1)? -> { (last = 1)? -> "return_call $rt.call" ; else -> "call $rt.apply" } ; else -> "call $rt.apply" };
+
+(* 大域の関数 f を、引数をそろえて呼ぶ命令 *)
+directLines : Cx => Str => Int => Int => Str*;
+directLines cx f g tailNow := cx -> cxGid -> mine |-> { (tailNow = 1)? -> <<"return_call ", f -> ident> -> concat> ;
+  else -> { (g = 0)? -> <<"call ", f -> ident> -> concat> ;
+  else -> { (g = mine)? -> <"call $rt.enter", <"call ", f -> ident> -> concat, "call $rt.leave"> ;
+  else -> <<"call ", f -> ident> -> concat> } } };
+
+isEmpty : A* => Int;
+isEmpty := _ -> (:)? -> { Up |-> 0 ; Down |-> 1 };
+
+(* ---- 式 ---- *)
+
+(* ex cx p t c: 式 c の値をスタックに 1 つ残す命令。p は木の中の場所、t は末尾の位置なら 1 *)
+rec ex : Cx => Str => Int => Core => Out
+and exArg : Cx => Str => (Int | Core) => Out
+and exArgs : Cx => Str => Core* => Out
+and exRest : Cx => Str => Int => Int => Core* => Out
+and exCall : Cx => Str => Int => Core => Core* => Out
+and exLam : Cx => Str => Str => Core => Out
+and exArms : Cx => Str => Int => Str => Str => Int => Fallback => Arm* => Out
+and exTests : Cx => Str => Int => GArm* => Out
+and exGuardArms : Cx => Str => Int => Int => Core => GArm* => Out;
+
+ex cx p t := _ -> c |-> c -> {
+  CVar(x) |-> <varRef cx x> -> codeOut ;
+  CInt(n) |-> <intLine n> -> codeOut ;
+  CChar(k) |-> <charLine k> -> codeOut ;
+  CStr(s) |-> strOut cx p s ;
+  CTuple(xs) |-> xs -> isEmpty -> e |-> { (e = 1)? -> <"global.get $rt.unit"> -> codeOut ;
+    else -> xs -> exArgs cx p -> thenLines <<"array.new_fixed $Tup ", xs -> length -> showInt> -> concat> } ;
+  CList(xs) |-> xs -> isEmpty -> e |-> { (e = 1)? -> <"ref.null eq"> -> codeOut ;
+    else -> xs -> exArgs cx p -> thenLines <<"array.new_fixed $Tup ", xs -> length -> showInt> -> concat, "call $rt.list_of"> } ;
+  CInject(s | tg | e) |-> plus (<<"i32.const ", (s * 256 + tg) -> showInt> -> concat> -> codeOut) (e -> ex cx (pathTo p 1) 0) -> thenLines <"struct.new $Inj"> ;
+  CProj(i | e) |-> e -> ex cx (pathTo p 1) 0 -> thenLines <"ref.cast (ref $Tup)", <"i32.const ", (i - 1) -> showInt> -> concat, "array.get $Tup"> ;
+  CPrim(op | args) |-> args -> exArgs cx p -> thenLines <<"call ", op -> primFn> -> concat> ;
+  CLet(x | v | k) |-> plus (plus (v -> ex cx (pathTo p 1) 0) (bindTop x p)) (k -> ex (bindAt p cx x) (pathTo p 2) t) ;
+  COpen(xs | e | k) |-> localId " open" p -> u |->
+    plus (e -> ex cx (pathTo p 1) 0 -> thenLines <<"local.set ", u> -> concat> -> withLocal (u -> eqrefLocal))
+         (plus (xs -> numbered -> map (openPick u p) -> joinAll -> codeOut)
+               (k -> ex (bindAllAt p xs cx) (pathTo p 2) t))
+    -> o |-> xs -> keep notBlank? -> map (openDecl p) -> fold_left o addLocal ;
+  CLam(x | b) |-> exLam cx p x b ;
+  CApp |-> c -> spine -> (h | args) |-> exCall cx p t h args ;
+  CSwitch(e | arms | fb) |-> localId " sw" p -> sw |-> localId " key" p -> key |->
+    plus (e -> ex cx (pathTo p 0) 0 -> thenLines <<"local.set ", sw> -> concat, <"local.get ", sw> -> concat, "ref.cast (ref $Inj)", "struct.get $Inj 0", <"local.set ", key> -> concat>
+            -> withLocal (sw -> eqrefLocal) -> withLocal (<"(local ", key, " i32)"> -> concat))
+         (arms -> dedupArms <> -> exArms cx p t sw key 1 fb) ;
+  CGuard(arms | els) |-> plus (arms -> exTests cx p 1) (arms -> exGuardArms cx p t 1 els)
+};
+
+exArg cx p := _ -> (k | a) |-> a -> ex cx (pathTo p k) 0;
+
+exArgs cx p := _ -> numbered -> map (exArg cx p) -> seqAll;
+
+(* 関数の値 f(スタックの上)に、引数を i 番目から順に渡す *)
+exRest cx p t i := _ -> (:)? -> {
+  Up(a | rest) |-> plus (a -> ex cx (pathTo p i) 0) (<applyLine t (rest -> isEmpty)> -> codeOut) -> o |->
+    plus o (rest -> exRest cx p t (i + 1)) ;
+  Down |-> emptyOut
+};
+
+exCall cx p t h args := h -> {
+  CVar(f) |-> directInfo cx f -> {
+    Up(info) |-> info -> (n | g) |-> { ((args -> length) < n)? -> plus (h -> ex cx (pathTo p 0) 0) (args -> exRest cx p t 1) ;
+      else -> args -> splitAt n -> (now | later) |->
+        plus (plus (now -> exArgs cx p) (directLines cx f g (t * (later -> isEmpty)) -> codeOut)) (later -> exRest cx p t (n + 1)) } ;
+    Down |-> plus (h -> ex cx (pathTo p 0) 0) (args -> exRest cx p t 1)
+  } ;
+  else |-> plus (h -> ex cx (pathTo p 0) 0) (args -> exRest cx p t 1)
+};
+
+(* 捕まえた j 番目の値を、局所に入れる命令 *)
+capLoad : Str => (Int | Str) => Str*;
+capLoad p := _ -> (j | n) |-> <"local.get $self", <"i32.const ", (j - 1) -> showInt> -> concat, "call $rt.env_get", <"local.set ", localId n p> -> concat>;
+
+(* 閉包: コードを $"f λ場所" に持ち上げ、捕まえる局所を配列に入れる *)
+exLam cx p x b := <cx -> cxName, " λ", p> -> concat -> ident -> fid |->
+  b -> refs -> dedupAll <> -> keep (isLocal? cx) -> keep (fn [ n |-> { (n = x)? -> n -> inD ; else -> n -> inU } ]) -> caps |->
+  cx -> { Cx(gs | ls | fname | gid) |-> (gs | <> | fname | gid) -> Cx.Cx } -> base |->
+  caps -> fold_left base (bindStep p) -> withCaps |->
+  bindAt p withCaps x -> inner |->
+  b -> ex inner (pathTo p 1) 1 -> body |->
+  caps -> numbered -> map (capLoad p) -> joinAll -> loads |->
+  <<"(func ", fid, " (type $Code) (param $self (ref $Fn)) (param ", localId x p, " eqref) (result eqref)"> -> concat>
+    ++ (caps -> map (fn [ n |-> localId n p -> eqrefLocal ]) -> map indent)
+    ++ (body -> outLocals -> map indent)
+    ++ (loads -> map indent)
+    ++ (body -> outCode -> map indent)
+    ++ <")"> -> unlines -> func |->
+  caps -> isEmpty -> e |->
+  (<<"ref.func ", fid> -> concat> ++ { (e = 1)? -> <"ref.null $Tup"> ;
+      else -> (caps -> map (fn [ n |-> <"local.get ", cx -> cxLocals -> lookup? n -> { Up(i) |-> i ; Down |-> "?" }> -> concat ])) ++ <<"array.new_fixed $Tup ", caps -> length -> showInt> -> concat> }
+    ++ <"struct.new $Fn">) -> codeOut
+    -> withField (<"(elem declare func ", fid, ")"> -> concat)
+    -> withField func
+    -> o |-> body -> outFields -> fold_left o addField;
+
+(* switch の枝を、if の連なりにする *)
+exArms cx p t sw key i fb := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { Arm(s | tg | b | body) |-> pathTo p i -> q |->
+    plus (<<"local.get ", key> -> concat, <"i32.const ", (s * 256 + tg) -> showInt> -> concat, "i32.eq"> -> codeOut)
+         (ifOut (plus (<<"local.get ", sw> -> concat, "ref.cast (ref $Inj)", "struct.get $Inj 1"> -> takeAs b q)
+                      (body -> ex (bindAt q cx b) (pathTo q 1) t))
+                (rest -> exArms cx p t sw key (i + 1) fb)) } ;
+  Down |-> fb -> {
+    Stop |-> <"call $rt.fail_nomatch"> -> codeOut ;
+    Fall(x | body) |-> pathTo p i -> q |->
+      plus (plus (<<"local.get ", sw> -> concat> -> codeOut) (bindTop x q)) (body -> ex (bindAt q cx x) (pathTo q 1) t)
+  }
+};
+
+(* Guard の腕のテスト: 腕 i の引数を評価してテストを呼び、結果(成り立たなければ null)を局所に入れる *)
+exTests cx p i := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(te | args | b | body) |-> pathTo p i -> q |-> localId " hit" q -> g |->
+    plus (args -> exArgs cx q -> thenLines <<"call ", te -> testFn> -> concat, <"local.set ", g> -> concat> -> withLocal (g -> eqrefLocal))
+         (rest -> exTests cx p (i + 1)) } ;
+  Down |-> { (i > 2)? -> <(upTo 1 (i - 1)) -> map (fn [ k |-> <<"local.get ", localId " hit" (pathTo p k)> -> concat, "call $rt.hit"> ]) -> joinAll,
+                           upTo 1 (i - 2) -> map (fn [ k |-> "i32.add" ]),
+                           <"i32.const 1", "i32.gt_u", "(if (then (call $rt.fail_overlap)))">> -> joinAll -> codeOut ;
+             else -> emptyOut }
+};
+
+exGuardArms cx p t i els := _ -> (:)? -> {
+  Up(a | rest) |-> a -> { GArm(te | args | b | body) |-> pathTo p i -> q |-> localId " hit" q -> g |->
+    plus (<<"local.get ", g> -> concat, "ref.is_null", "i32.eqz"> -> codeOut)
+         (ifOut (plus (<<"local.get ", g> -> concat> -> takeAs b q)
+                      (body -> ex (bindAt q cx b) (pathTo q 0) t))
+                (rest -> exGuardArms cx p t (i + 1) els)) } ;
+  Down |-> els -> ex cx (pathTo p 0) t
+};
+
+(* ---- 定義 ---- *)
+
+(* 定義 1 つ。rec の組には、1 から番号をつける(rec でない組は 0) *)
+type DefItem := DefItem (Str | Core | Int);
+
+itemName : DefItem => Str;
+itemName := _ -> { DefItem(n | c | g) |-> n };
+
+itemCore : DefItem => Core;
+itemCore := _ -> { DefItem(n | c | g) |-> c };
+
+defOf : Int => Def => DefItem;
+defOf g := _ -> { Def(n | c) |-> (n | c -> optimize | g) -> DefItem.DefItem };
+
+flattenGroup : (Int | Group) => DefItem*;
+flattenGroup := _ -> (i | g) |-> g -> { Plain(ds) |-> ds -> map (defOf 0) ; Rec(ds) |-> ds -> map (defOf i) };
+
+flatten : Group* => DefItem*;
+flatten := _ -> numbered -> map flattenGroup -> joinAll;
+
+isLam? : Core => u'Core +| d'Core;
+isLam? := _ -> c |-> c -> { CLam |-> c -> inU ; else |-> c -> inD };
+
+(* 関数でない定義は、評価するだけで止まるかもしれないので、いつも残す *)
+nonLam? : DefItem => u'DefItem +| d'DefItem;
+nonLam? := _ -> it |-> it -> itemCore -> isLam? -> { Up |-> it -> inD ; Down |-> it -> inU };
+
+(* main と、関数でない定義から、たどれる名前 *)
+reach : (Str | Core)* => Str* => Str* => Str*;
+rec reach tbl seen := _ -> (:)? -> {
+  Up(n | rest) |-> n -> in seen? -> {
+    Up |-> rest -> reach tbl seen ;
+    Down |-> tbl -> lookup? n -> {
+      Up(c) |-> ((c -> refs) ++ rest) -> reach tbl ((n | seen) -> (:)) ;
+      Down |-> rest -> reach tbl seen
+    }
+  } ;
+  Down |-> seen
+};
+
+keepIt : Str* => DefItem => u'DefItem +| d'DefItem;
+keepIt seen := _ -> it |-> it -> itemCore -> isLam? -> {
+  Down |-> it -> inU ;
+  Up |-> it -> itemName -> in seen? -> { Up |-> it -> inU ; Down |-> it -> inD }
+};
+
+itemEntry : DefItem => (Str | Core);
+itemEntry := _ -> it |-> (it -> itemName | it -> itemCore);
+
+keepItems : DefItem* => DefItem*;
+keepItems := _ -> items |->
+  items -> map itemEntry -> tbl |->
+  items -> keep nonLam? -> map itemCore -> map refs -> joinAll -> roots |->
+  (<"main"> ++ roots) -> reach tbl <> -> seen |->
+  items -> keep (keepIt seen);
+
+(* 大域の表: 名前 | (引数の数(関数でなければ 0) | rec の組の番号) *)
+globalEntry : DefItem => (Str | (Int | Int));
+globalEntry := _ -> { DefItem(n | c | g) |-> c -> peel -> (xs | body) |-> (n | (xs -> length | g)) };
+
+paramDecl : (Int | Str) => Str;
+paramDecl := _ -> (i | x) |-> <"(param ", localId x (<"^", i -> showInt> -> concat), " eqref)"> -> concat;
+
+paramStep : ((Int | Str) | Cx) => Cx;
+paramStep := _ -> (ix | cx) |-> ix -> (i | x) |-> cx -> bindLocal x (localId x (<"^", i -> showInt> -> concat));
+
+(* 1 引数ずつ受ける形の k 番目(引数が n 個の関数 f) *)
+curryName : Str => Int => Str;
+curryName f k := <f, "#", k -> showInt> -> concat -> ident;
+
+envGet : Int => Str;
+envGet j := <" (call $rt.env_get (local.get $self) (i32.const ", j -> showInt, "))"> -> concat;
+
+curryFn : Str => Int => Int => Str;
+curryFn f n k := <"(func ", curryName f k, " (type $Code) (param $self (ref $Fn)) (param $a eqref) (result eqref)\n  ",
+  { (k < n)? -> <"(struct.new $Fn (ref.func ", curryName f (k + 1), ") (call $rt.env_push (struct.get $Fn 1 (local.get $self)) (local.get $a))))"> -> concat ;
+    else -> <"(return_call ", f -> ident, upTo 0 (n - 2) -> map envGet -> concat, " (local.get $a)))"> -> concat }> -> concat;
+
+(* 大域の関数: Wasm の関数、値として使うときの閉包、1 引数ずつ受ける関数 *)
+fnFields : (Str | (Int | Int))* => Str => Int => Core => Str*;
+fnFields gs f g c := c -> peel -> (xs | body0) |-> xs -> length -> n |->
+  xs -> numbered -> fold_left ((gs | <> | f | g) -> Cx.Cx) paramStep -> cx |->
+  body0 -> ex cx "" 1 -> body |->
+  <<<"(func ", f -> ident, " ", xs -> numbered -> map paramDecl -> join " ", " (result eqref)"> -> concat>
+    ++ (body -> outLocals -> map indent) ++ (body -> outCode -> map indent) ++ <")"> -> unlines>
+  ++ (body -> outFields)
+  ++ <<"(global ", f -> ident, " (ref $Fn) (struct.new $Fn (ref.func ", curryName f 1, ") (ref.null $Tup)))"> -> concat>
+  ++ (upTo 1 n -> map (curryFn f n))
+  ++ <<"(elem declare func", upTo 1 n -> map (fn [ k |-> <" ", curryName f k> -> concat ]) -> concat, ")"> -> concat>;
+
+initName : Str => Str;
+initName g := <g, " init"> -> concat -> ident;
+
+(* 関数でない大域の定義: 大域の変数と、値を作る関数 *)
+valueFields : (Str | (Int | Int))* => Str => Core => Str*;
+valueFields gs v c := c -> ex ((gs | <> | v | 0) -> Cx.Cx) "" 0 -> body |->
+  <<"(global ", v -> ident, " (mut eqref) (ref.null eq))"> -> concat,
+   <<"(func ", v -> initName, " (result eqref)"> -> concat> ++ (body -> outLocals -> map indent) ++ (body -> outCode -> map indent) ++ <")"> -> unlines>
+  ++ (body -> outFields);
+
+itemFields : (Str | (Int | Int))* => DefItem => Str*;
+itemFields gs := _ -> { DefItem(n | c | g) |-> c -> isLam? -> { Up |-> fnFields gs n g c ; Down |-> valueFields gs n c } };
+
+initLines : DefItem => Str*;
+initLines := _ -> it |-> it -> itemCore -> isLam? -> {
+  Up |-> <> ;
+  Down |-> <<"call ", it -> itemName -> initName> -> concat, <"global.set ", it -> itemName -> ident> -> concat>
+};
+
+(* 構成子の名前(表示に使う) *)
+ctorLines : (Int | Int | Str) => Str*;
+ctorLines := _ -> (s | t | n) |-> (s * 256 + t) -> showInt -> key |-> <"ctor ", key> -> concat -> ident -> d |->
+  <<"  (if (i32.eq (local.get $k) (i32.const ", key, ")) (then (return (array.new_data $Str ", d, " (i32.const 0) (i32.const ", n -> lenBytes -> showInt, ")))))"> -> concat>;
+
+ctorData : (Int | Int | Str) => Str;
+ctorData := _ -> (s | t | n) |-> <"(data ", <"ctor ", (s * 256 + t) -> showInt> -> concat -> ident, " ", n -> watString, ")"> -> concat;
+
+hasMain : DefItem* => Int;
+hasMain := _ -> map itemName -> keep (fn [ n |-> { (n = "main")? -> n -> inU ; else -> n -> inD } ]) -> isEmpty -> e |-> 1 - e;
+
+(* プログラム全体。ctors は (和の番号 | タグ | 名前) の表 *)
+wasmProgram : (Int | Int | Str)* => Group* => Str;
+wasmProgram ctors gs := gs -> flatten -> keepItems -> items |->
+  items -> map globalEntry -> globals |->
+  items -> hasMain -> m |->
+  <";; ---- ここから sara2wasip3 が書いたもの(gen.sara)----">
+  ++ (items -> map (itemFields globals) -> joinAll)
+  ++ <<"(global $rt.has_main i32 (i32.const ", m -> showInt, "))"> -> concat,
+      { (m = 1)? -> "(func $rt.main (result eqref) (global.get $\"main\"))" ; else -> "(func $rt.main (result eqref) (ref.null eq))" },
+      <"(func $rt.init"> ++ (items -> map initLines -> joinAll -> map indent) ++ <")"> -> unlines>
+  ++ (ctors -> map ctorData)
+  ++ <<"(func $rt.ctor_name (param $k i32) (result (ref null $Str))"> ++ (ctors -> map ctorLines -> joinAll) ++ <"  (ref.null $Str))"> -> unlines>
+  -> unlines;

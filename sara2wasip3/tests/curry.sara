@@ -1,0 +1,12 @@
+(* 出力: main = (<11, 12, 13> | 106 | 11 | 42) *)
+(* 大域の関数を、引数が足りないまま値として使う(部分適用)。足りた呼び出しは直接、余る引数は関数の値に渡す *)
+add3 : Int => Int => Int => Int;
+add3 a b c := a + b + c;
+
+twice : (Int => Int) => Int => Int;
+twice f := _ -> x |-> x -> f -> f;
+
+adder : Int => (Int => Int);
+adder n := add3 n 0;
+
+main := ( <1, 2, 3> -> map (add3 10 0) | twice (add3 1 2) 100 | adder 5 6 | (adder 1) -> twice -> (fn [ g |-> g 40 ]) );

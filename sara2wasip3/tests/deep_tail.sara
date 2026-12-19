@@ -1,0 +1,11 @@
+(* 出力: main = (0 | 500000500000) *)
+(* 末尾呼び出し(相互再帰も)は Wasm の return_call にするので、100 万段でもスタックを積まない *)
+rec isEven : Int => Int
+and isOdd : Int => Int;
+isEven := _ -> n |-> { (n = 0)? -> 1 ; else -> (n - 1) -> isOdd };
+isOdd := _ -> n |-> { (n = 0)? -> 0 ; else -> (n - 1) -> isEven };
+
+sumTo : Int => Int => Int;
+rec sumTo acc := _ -> n |-> { (n = 0)? -> acc ; else -> (n - 1) -> sumTo (acc + n) };
+
+main := (1_000_001 -> isEven | 1_000_000 -> sumTo 0);

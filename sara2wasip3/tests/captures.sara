@@ -1,0 +1,15 @@
+(* 出力: main = (<6, 9, 12> | 115 | <10, 21>) *)
+(* 式の中の関数が、外の名前を捕まえる(捕まえた値は、閉包の配列に入る) *)
+scale : Int => Int => (Int => Int);
+scale a b := fn [ x |-> a * x + b ];
+
+addAll : Int => Int => (Int => Int);
+addAll n m := fn [ k |-> k + m + n ];
+
+nest : Int => Int;
+nest n := (n * 2) -> m |-> 100 -> addAll n m;
+
+at10 : (Int => Int) => Int;
+at10 f := 10 -> f;
+
+main := ( <1, 2, 3> -> map (scale 3 3) | 5 -> nest | <scale 1 0, scale 2 1> -> map at10 );

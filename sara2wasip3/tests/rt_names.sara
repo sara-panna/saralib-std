@@ -1,0 +1,18 @@
+(* 出力: main = (5 | 8 | 9 | 7 | "Up") *)
+(* ランタイム(runtime.wat)の関数と同じ名前の定義。生成した名前は $"add"、ランタイムは $rt.add なので、重ならない *)
+add : Int => Int => Int;
+add a b := a + b;
+
+int : Int => Int;
+int := _ -> n |-> n * 2;
+
+call : Int => Int;
+call := _ -> n |-> n -> int -> add 1;
+
+init : Int;
+init := 7;
+
+ctor_name : Str;
+ctor_name := "Up";
+
+main := (add 2 3 | 4 -> int | 4 -> call | init | ctor_name);
