@@ -8,6 +8,7 @@
 
 ```
 use std.lang;    (* std/lang/lang.sara *)
+use std.ui;      (* std/ui/ui.sara: 画面の部品の型と修飾 *)
 use core.check;  (* core/check.sara *)
 
 main := <3, 1, 2> -> reverse;   (* std/list.sara の reverse は use なしで *)
