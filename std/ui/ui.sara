@@ -6,7 +6,10 @@
 type 間 := 狭 +| 中 +| 広;
 type 書式 := 見出し +| 本文 +| 補足 +| 大事;
 
-type View := 字 (書式 | Str) +| 縦 (間 | View*) +| 横 (間 | View*) +| カード View +| 一覧 View* +| 余白 (間 | View);
+(* 行き先。外部は URL、内部は (種類 | 鍵)。内部の URL はホストが決める(部品は書かない) *)
+type 先 := 外部 Str +| 内部 (Str | Str);
+
+type View := 字 (書式 | Str) +| 縦 (間 | View*) +| 横 (間 | View*) +| カード View +| 一覧 View* +| 余白 (間 | View) +| リンク (先 | View) +| 紐づけ (Str | Str | View);
 
 字を : Str => View;
 字を := _ -> s |-> ((() -> 書式.本文) | s) -> View.字;
@@ -31,3 +34,11 @@ type View := 字 (書式 | Str) +| 縦 (間 | View*) +| 横 (間 | View*) +| カ
 
 余白を : 間 => View => View;
 余白を g := _ -> v |-> (g | v) -> View.余白;
+
+(* 押すと行き先へ移る *)
+リンクに : 先 => View => View;
+リンクに to := _ -> v |-> (to | v) -> View.リンク;
+
+(* 見た目は変えずに、内部の情報 (種類 | 鍵) を持たせる *)
+紐づけを : (Str | Str) => View => View;
+紐づけを ref := _ -> v |-> ref -> (kind | key) |-> (kind | key | v) -> View.紐づけ;
