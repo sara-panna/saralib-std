@@ -40,11 +40,15 @@ trap 'rm -rf "$TMP"' EXIT
 # sara の文字列リテラルに入れる: \ と " だけをエスケープする(文字列の中の生の改行は、そのまま読める)
 esc() { sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
+# 利用者の use std.xxx; は、std/xxx/*.sara を標準の後ろに足して、その行は空にする(行の番号はずらさない)
+uses=$(sed -n 's/^use std\.\([A-Za-z0-9_]*\);.*$/\1/p' "$src")
+
 {
   printf 'use sara2go.compile;\n\nstdSrc := "'
   if [ $std = 1 ]; then cat "$SARALIB"/std/*.sara | esc; fi
+  for u in $uses; do cat "$SARALIB/std/$u"/*.sara | esc; done
   printf '";\n\nuserSrc := "'
-  esc < "$src"
+  sed 's/^use std\.[A-Za-z0-9_]*;.*$//' "$src" | esc
   printf '";\n\nmain := tryCompile stdSrc userSrc;\n'
 } > "$TMP/driver.sara"
 
